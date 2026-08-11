@@ -444,8 +444,57 @@ const MOTOR_ONLY_FIELD_DEFS = [
   {key:'bearingDE',label:'Bearing DE'},
   {key:'bearingNDE',label:'Bearing NDE'}
 ];
-const EQUIPMENT_CATEGORIES = ['Motor','Other'];
+const EQUIPMENT_CATEGORIES = ['Motor','Other','Ancillary Equipment'];
 const RUNNING_MODES = ['DOL Scheme','VFD Scheme'];
+const ANCILLARY_STARTING_MODES = ['DOL','Other'];
+const ANCILLARY_TYPES = ['Solenoid Valve','Battery-operated Trolley','FDA System','Other Ancillary Equipment'];
+
+const SOLENOID_VALVE_COIL_VOLTAGE_OPTIONS = ['24V DC','230V AC','230V DC','Others'];
+const SOLENOID_VALVE_MEDIUM_OPTIONS = ['Compressed Air','Water','N2','Hydraulic'];
+const TROLLEY_BATTERY_TYPE_OPTIONS = ['Lead Acid','Other'];
+const TROLLEY_BATTERY_VOLTAGE_OPTIONS = ['36V','48V','Other'];
+const FDA_SUPPLY_VOLTAGE_OPTIONS = ['230V AC','24V AC','230V DC'];
+
+// Each ancillary nameplate field: {key, label, type: 'text'|'select'|'date', options?, otherKey?}
+// otherKey means "Other/Others" in the dropdown reveals a free-text field stored under that key.
+const ANCILLARY_FIELD_DEFS = {
+  'Solenoid Valve': [
+    {key:'make', label:'Make', type:'text'},
+    {key:'modelType', label:'Model / Type', type:'text'},
+    {key:'coilVoltage', label:'Coil Voltage (V)', type:'select', options:SOLENOID_VALVE_COIL_VOLTAGE_OPTIONS, otherValue:'Others', otherKey:'coilVoltageOther'},
+    {key:'portSize', label:'Port / Connection Size', type:'text'},
+    {key:'pressureRating', label:'Pressure Rating', type:'text'},
+    {key:'medium', label:'Medium', type:'select', options:SOLENOID_VALVE_MEDIUM_OPTIONS},
+    {key:'serialNo', label:'Serial No.', type:'text'}
+  ],
+  'Battery-operated Trolley': [
+    {key:'make', label:'Make', type:'text'},
+    {key:'model', label:'Model', type:'text'},
+    {key:'batteryType', label:'Battery Type', type:'select', options:TROLLEY_BATTERY_TYPE_OPTIONS},
+    {key:'batteryVoltage', label:'Battery Voltage (V)', type:'select', options:TROLLEY_BATTERY_VOLTAGE_OPTIONS, otherValue:'Other', otherKey:'batteryVoltageOther'},
+    {key:'batteryCapacity', label:'Battery Capacity (Ah)', type:'text'},
+    {key:'serialNo', label:'Serial No.', type:'text'}
+  ],
+  'FDA System': [
+    {key:'make', label:'Make', type:'text'},
+    {key:'panelModel', label:'Panel Model', type:'text'},
+    {key:'supplyVoltage', label:'Supply Voltage (V)', type:'select', options:FDA_SUPPLY_VOLTAGE_OPTIONS},
+    {key:'noOfDetectors', label:'No. of Detectors', type:'text'},
+    {key:'serialNo', label:'Serial No.', type:'text'},
+    {key:'yearOfInstallation', label:'Year of Installation', type:'date'}
+  ],
+  'Other Ancillary Equipment': [
+    {key:'make', label:'Make', type:'text'},
+    {key:'model', label:'Model', type:'text'},
+    {key:'serialNo', label:'Serial No.', type:'text'}
+  ]
+};
+const ANCILLARY_NAMEPLATE_TITLES = {
+  'Solenoid Valve': 'Solenoid Valve Nameplate',
+  'Battery-operated Trolley': 'Battery-Operated Trolley Nameplate',
+  'FDA System': 'Fire Detection & Alarm System Nameplate',
+  'Other Ancillary Equipment': 'Ancillary Equipment Nameplate'
+};
 const EQUIPMENT_TIERS = ['Main','Auxiliary'];
 const VFD_FIELD_DEFS = [
   { key:'make', label:'VFD Make' },
@@ -2124,10 +2173,15 @@ function openEquipmentModal(stationId, equipmentId, defaultTier){
   const valvesEnabled = Boolean(station && station.valvesTierEnabled);
   const currentCategory = item ? (item.category || 'Other') : 'Other';
   const currentRunningMode = item ? (item.runningMode || 'DOL Scheme') : 'DOL Scheme';
+  const currentStartingMode = item ? (item.runningMode || 'DOL') : 'DOL';
+  const currentAncillaryType = item ? (item.ancillaryType || 'Solenoid Valve') : 'Solenoid Valve';
   const currentTier = item ? (item.tier || 'Main') : (defaultTier || 'Main');
   const availableTiers = (valvesEnabled || currentTier==='Valve') ? EQUIPMENT_TIERS.concat('Valve') : EQUIPMENT_TIERS;
+  const isAncillaryNow = currentCategory==='Ancillary Equipment';
   const categoryOptions = EQUIPMENT_CATEGORIES.map(c=>'<option value="'+c+'" '+(currentCategory===c?'selected':'')+'>'+c+'</option>').join('');
   const runningModeOptions = RUNNING_MODES.map(m=>'<option value="'+m+'" '+(currentRunningMode===m?'selected':'')+'>'+m+'</option>').join('');
+  const startingModeOptions = ANCILLARY_STARTING_MODES.map(m=>'<option value="'+m+'" '+(currentStartingMode===m?'selected':'')+'>'+m+'</option>').join('');
+  const ancillaryTypeOptions = ANCILLARY_TYPES.map(t=>'<option value="'+t+'" '+(currentAncillaryType===t?'selected':'')+'>'+t+'</option>').join('');
   const tierOptions = availableTiers.map(t=>'<option value="'+t+'" '+(currentTier===t?'selected':'')+'>'+(t==='Valve'?'Isolation Valve':t)+'</option>').join('');
   openModal(
     item ? 'Rename Equipment' : 'Add Equipment',
@@ -2135,20 +2189,43 @@ function openEquipmentModal(stationId, equipmentId, defaultTier){
     + '<div class="field"><label>Equipment name</label><input type="text" id="equipment-name-input" value="'+escapeHtml(item?item.name:'')+'" placeholder="e.g. P-1 Booster Motor"></div>'
     + '<div class="field"><label>Tier</label><select id="equipment-tier-input">'+tierOptions+'</select>'
     + '<div class="helper-text">Main equipment leads the Equipment tab; Auxiliaries (valves, exhaust fans, dewatering pumps, etc.) sit in their own tab so they don\u2019t clutter the main list, while still getting full tracking.</div></div>'
-    + '<div class="field"><label>Running Mode</label><select id="equipment-runningmode-input">'+runningModeOptions+'</select>'
-    + '<div class="helper-text">Equipment running on a VFD Scheme shows a badge in the equipment list. Change this any time the starter configuration is converted.</div></div>'
     + '<div class="field"><label>Equipment Category</label><select id="equipment-category-input">'+categoryOptions+'</select>'
-    + '<div class="helper-text">Choose "Motor" to enable the Shop Reference No. and Bearing DE/NDE fields in Nameplate Specs.</div></div>',
+    + '<div class="helper-text">Choose "Motor" to enable the Shop Reference No. and Bearing DE/NDE fields in Nameplate Specs. Choose "Ancillary Equipment" for non-motorized electrical items (solenoid valves, battery trolleys, FDA panels) \u2014 these get their own nameplate fields and drop the Vibration Records tab entirely.</div></div>'
+    + '<div class="field" id="ancillary-type-field" style="display:'+(isAncillaryNow?'flex':'none')+';"><label>Ancillary Equipment Type</label><select id="equipment-ancillarytype-input">'+ancillaryTypeOptions+'</select></div>'
+    + '<div class="field" id="running-mode-field" style="display:'+(isAncillaryNow?'none':'flex')+';"><label>Running Mode</label><select id="equipment-runningmode-input">'+runningModeOptions+'</select>'
+    + '<div class="helper-text">Equipment running on a VFD Scheme shows a badge in the equipment list. Change this any time the starter configuration is converted.</div></div>'
+    + '<div class="field" id="starting-mode-field" style="display:'+(isAncillaryNow?'flex':'none')+';"><label>Starting Mode</label><select id="equipment-startingmode-input">'+startingModeOptions+'</select></div>',
     '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Save</button>'
   );
+
+  const categorySelect = document.getElementById('equipment-category-input');
+  const syncCategoryFields = ()=>{
+    const isAncillary = categorySelect.value==='Ancillary Equipment';
+    document.getElementById('ancillary-type-field').style.display = isAncillary?'flex':'none';
+    document.getElementById('running-mode-field').style.display = isAncillary?'none':'flex';
+    document.getElementById('starting-mode-field').style.display = isAncillary?'flex':'none';
+  };
+  categorySelect.addEventListener('change', syncCategoryFields);
+
   document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
   document.getElementById('modal-save-btn').addEventListener('click', async ()=>{
     const name = document.getElementById('equipment-name-input').value.trim();
     const category = document.getElementById('equipment-category-input').value;
-    const runningMode = document.getElementById('equipment-runningmode-input').value;
+    const isAncillary = category==='Ancillary Equipment';
+    const ancillaryType = isAncillary ? document.getElementById('equipment-ancillarytype-input').value : '';
+    const runningMode = isAncillary
+      ? document.getElementById('equipment-startingmode-input').value
+      : document.getElementById('equipment-runningmode-input').value;
     const tier = document.getElementById('equipment-tier-input').value;
     const errBox = document.getElementById('modal-form-error');
     if(!name){ errBox.innerHTML = '<div class="form-error">Equipment name is required.</div>'; return; }
+    if(item && isAncillary && item.category!=='Ancillary Equipment'){
+      const hasVibration = DB.vibrationRecords.some(v=>v.equipmentId===item.id);
+      if(hasVibration){
+        errBox.innerHTML = '<div class="form-error">This equipment already has Vibration Records logged, and Ancillary Equipment doesn\u2019t have a Vibration Records tab. Delete its vibration history first if you really need to recategorize it \u2014 nothing is deleted automatically.</div>';
+        return;
+      }
+    }
     if(item && item.runningMode==='VFD Scheme' && runningMode!=='VFD Scheme'){
       const np = DB.nameplates[item.id];
       const active = np && np.vfdHistory && np.vfdHistory.find(v=>!v.endDate);
@@ -2161,12 +2238,14 @@ function openEquipmentModal(stationId, equipmentId, defaultTier){
           const active = np && np.vfdHistory && np.vfdHistory.find(v=>!v.endDate);
           if(active) active.endDate = new Date().toISOString().slice(0,10);
         }
-        item.name = name; item.category = category; item.runningMode = runningMode; item.tier = tier; logActivity('edited', 'Equipment', name, '#/equipment/'+encodeURIComponent(item.id));
+        item.name = name; item.category = category; item.runningMode = runningMode; item.tier = tier;
+        item.ancillaryType = isAncillary ? ancillaryType : '';
+        logActivity('edited', 'Equipment', name, '#/equipment/'+encodeURIComponent(item.id));
       }
       else {
         const siblings = DB.equipment.filter(e=>e.stationId===stationId);
         const maxOrder = siblings.reduce((m,e)=>Math.max(m,e.sortOrder),-1);
-        const newItem = { id: nextId('eqp'), stationId, name, category, runningMode, tier, sortOrder: maxOrder+1, createdAt: new Date().toISOString() };
+        const newItem = { id: nextId('eqp'), stationId, name, category, runningMode, tier, ancillaryType: isAncillary?ancillaryType:'', sortOrder: maxOrder+1, createdAt: new Date().toISOString() };
         DB.equipment.push(newItem);
         DB.nameplates[newItem.id] = {};
         logActivity('added', 'Equipment', name, '#/equipment/'+encodeURIComponent(newItem.id));
@@ -2300,7 +2379,9 @@ function renderEquipmentPage(equipmentId, activeTab, highlightRecordId){
   if(!item){ app.innerHTML = '<div class="empty-state"><h3>Equipment not found</h3></div>'; return; }
   const station = DB.stations.find(s=>s.id===item.stationId);
   currentEquipmentCache = item;
+  const isAncillary = item.category === 'Ancillary Equipment';
   activeTab = activeTab || 'nameplate';
+  if(activeTab==='vibration' && isAncillary) activeTab = 'nameplate'; // stale deep link guard -- this tab doesn't exist for this equipment
   const tabActive = (name)=> activeTab===name ? ' active' : '';
 
   app.innerHTML =
@@ -2312,13 +2393,13 @@ function renderEquipmentPage(equipmentId, activeTab, highlightRecordId){
     + '<div id="equipment-rename-action">'+(isAdmin() ? '<button class="btn btn-outline btn-sm" id="rename-equipment-btn">Rename equipment</button>' : '')+'</div></div>'
     + '<div class="tabs">'
     + '<button class="tab-btn'+tabActive('nameplate')+'" data-tab="nameplate">Nameplate Specs</button>'
-    + '<button class="tab-btn'+tabActive('vibration')+'" data-tab="vibration">Vibration Records</button>'
+    + (isAncillary ? '' : '<button class="tab-btn'+tabActive('vibration')+'" data-tab="vibration">Vibration Records</button>')
     + '<button class="tab-btn'+tabActive('drawings')+'" data-tab="drawings">Drawing Attachments</button>'
     + '<button class="tab-btn'+tabActive('breakdown')+'" data-tab="breakdown">Breakdown History</button>'
     + '<button class="tab-btn'+tabActive('pm')+'" data-tab="pm">Preventive Maintenance</button>'
     + '</div>'
     + '<div class="tab-panel'+tabActive('nameplate')+'" id="panel-nameplate"></div>'
-    + '<div class="tab-panel'+tabActive('vibration')+'" id="panel-vibration"></div>'
+    + (isAncillary ? '' : '<div class="tab-panel'+tabActive('vibration')+'" id="panel-vibration"></div>')
     + '<div class="tab-panel'+tabActive('drawings')+'" id="panel-drawings"></div>'
     + '<div class="tab-panel'+tabActive('breakdown')+'" id="panel-breakdown"></div>'
     + '<div class="tab-panel'+tabActive('pm')+'" id="panel-pm"></div>';
@@ -2348,7 +2429,7 @@ function renderEquipmentPage(equipmentId, activeTab, highlightRecordId){
   });
 
   renderNameplate(equipmentId);
-  renderVibration(equipmentId);
+  if(!isAncillary) renderVibration(equipmentId);
   renderDrawings(equipmentId);
   renderBreakdown(equipmentId, highlightRecordId);
   renderPMTab(equipmentId, highlightRecordId);
@@ -2369,37 +2450,76 @@ function scrollToAndHighlightRecord(elId, recordId, notFoundLabel){
 }
 
 /* ---- Nameplate ---- */
+function ancillaryFieldCells(fieldDefs, np, editMode){
+  return fieldDefs.map(f=>{
+    const value = np[f.key] || '';
+    if(editMode){
+      if(f.type==='select'){
+        const opts = f.options.map(o=>'<option value="'+o+'" '+(value===o?'selected':'')+'>'+o+'</option>').join('');
+        const showOther = f.otherKey && value===f.otherValue;
+        return '<div class="spec-cell"><div class="spec-label">'+f.label+'</div>'
+          + '<select data-field="'+f.key+'" class="ancillary-select"'+(f.otherKey?' data-other-target="ancillary-other-'+f.key+'" data-other-value="'+escapeHtml(f.otherValue)+'"':'')+'>'+opts+'</select>'
+          + (f.otherKey ? '<input type="text" id="ancillary-other-'+f.key+'" data-field="'+f.otherKey+'" value="'+escapeHtml(np[f.otherKey]||'')+'" placeholder="Specify" style="margin-top:6px; display:'+(showOther?'block':'none')+';">' : '')
+          + '</div>';
+      }
+      const inputType = f.type==='date' ? 'date' : 'text';
+      return '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><input type="'+inputType+'" data-field="'+f.key+'" value="'+escapeHtml(value)+'"></div>';
+    } else {
+      let displayValue = value;
+      if(f.otherKey && value===f.otherValue && np[f.otherKey]) displayValue = np[f.otherKey];
+      const shown = (f.type==='date' && value) ? formatDateDMY(value) : displayValue;
+      return '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(shown?'':'empty')+'">'+(shown?escapeHtml(shown):'Not recorded')+'</div></div>';
+    }
+  }).join('');
+}
+
 function renderNameplate(equipmentId, editMode){
   const panel = document.getElementById('panel-nameplate');
   const np = DB.nameplates[equipmentId] || {};
   const admin = isAdmin();
   const equipmentItem = DB.equipment.find(e=>e.id===equipmentId);
   const isMotor = Boolean(equipmentItem && equipmentItem.category === 'Motor');
-  const fieldDefs = isMotor ? NAMEPLATE_FIELD_DEFS.concat(MOTOR_ONLY_FIELD_DEFS) : NAMEPLATE_FIELD_DEFS;
+  const isAncillary = Boolean(equipmentItem && equipmentItem.category === 'Ancillary Equipment');
 
-  const cells = fieldDefs.map(f=>{
-    const value = np[f.key] || '';
-    return editMode
-      ? '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><input type="text" data-field="'+f.key+'" value="'+escapeHtml(value)+'"></div>'
-      : '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(value?'':'empty')+'">'+(value?escapeHtml(value):'Not recorded')+'</div></div>';
-  }).join('');
+  let cells, title;
+  if(isAncillary){
+    const ancillaryType = equipmentItem.ancillaryType || 'Solenoid Valve';
+    const fieldDefs = ANCILLARY_FIELD_DEFS[ancillaryType] || ANCILLARY_FIELD_DEFS['Other Ancillary Equipment'];
+    title = ANCILLARY_NAMEPLATE_TITLES[ancillaryType] || 'Ancillary Equipment Nameplate';
+    cells = ancillaryFieldCells(fieldDefs, np, editMode);
+  } else {
+    const fieldDefs = isMotor ? NAMEPLATE_FIELD_DEFS.concat(MOTOR_ONLY_FIELD_DEFS) : NAMEPLATE_FIELD_DEFS;
+    title = isMotor ? 'Motor Nameplate' : 'Equipment Nameplate';
+    cells = fieldDefs.map(f=>{
+      const value = np[f.key] || '';
+      return editMode
+        ? '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><input type="text" data-field="'+f.key+'" value="'+escapeHtml(value)+'"></div>'
+        : '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(value?'':'empty')+'">'+(value?escapeHtml(value):'Not recorded')+'</div></div>';
+    }).join('');
+  }
 
   const notesCell = editMode
     ? '<div class="spec-cell notes-cell"><div class="spec-label">Notes</div><textarea data-field="notes">'+escapeHtml(np.notes||'')+'</textarea></div>'
     : '<div class="spec-cell notes-cell"><div class="spec-label">Notes</div><div class="spec-value '+(np.notes?'':'empty')+'" style="font-family:var(--font-body); font-weight:400;">'+(np.notes?escapeHtml(np.notes):'No notes recorded')+'</div></div>';
 
   panel.innerHTML =
-    '<div class="spec-sheet"><div class="spec-sheet-header"><span>Motor / Equipment Nameplate</span>'
+    '<div class="spec-sheet"><div class="spec-sheet-header"><span>'+title+'</span>'
     + (admin ? (editMode
         ? '<div style="display:flex; gap:8px;"><button class="btn btn-outline btn-sm" id="np-cancel">Cancel</button><button class="btn btn-primary btn-sm" id="np-save">Save specs</button></div>'
         : '<button class="btn btn-ghost-light btn-sm" id="np-edit">Edit specs</button>') : '')
     + '</div><div class="spec-grid">'+cells+notesCell+'</div></div>'
-    + '<div id="vfd-details-container"></div>'
+    + (isAncillary ? '' : '<div id="vfd-details-container"></div>')
     + '<div id="pm-guidance-container"></div>';
 
   if(admin){
     if(editMode){
       document.getElementById('np-cancel').addEventListener('click', ()=>renderNameplate(equipmentId, false));
+      panel.querySelectorAll('.ancillary-select[data-other-target]').forEach(sel=>{
+        sel.addEventListener('change', ()=>{
+          const target = document.getElementById(sel.dataset.otherTarget);
+          if(target) target.style.display = (sel.value===sel.dataset.otherValue) ? 'block' : 'none';
+        });
+      });
       document.getElementById('np-save').addEventListener('click', async ()=>{
         const payload = {};
         panel.querySelectorAll('[data-field]').forEach(el=>{ payload[el.dataset.field] = el.value; });
@@ -2415,7 +2535,7 @@ function renderNameplate(equipmentId, editMode){
       document.getElementById('np-edit').addEventListener('click', ()=>renderNameplate(equipmentId, true));
     }
   }
-  renderVfdSection(equipmentId);
+  if(!isAncillary) renderVfdSection(equipmentId);
   renderPmGuidanceSection(equipmentId);
 }
 
