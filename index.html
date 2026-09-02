@@ -519,6 +519,8 @@ const TEAM_PHOTO_EXTENSIONS = ['jpg','jpeg','png'];
 const HAND_GLOVE_ALERT_DAYS = 30;
 const EARTH_PIT_ALERT_DAYS = 15;
 const CONTRACT_ALERT_DAYS = 183; // ~6 months
+const UPS_BATTERY_LIFESPAN_YEARS = 3;
+const UPS_BATTERY_ALERT_DAYS = 183; // ~6 months, same convention as CONTRACT_ALERT_DAYS
 const CONTRACT_DOC_EXTENSIONS = ['pdf','jpg','jpeg','png'];
 const PM_DUE_INTERVAL_DAYS = 183; // ~6 months between PM services
 const PM_ALERT_WARN_DAYS = 30; // warn when PM is due within this many days (mirrors hand glove reminder cadence)
@@ -623,6 +625,7 @@ function formatDate(iso){ if(!iso) return '\u2014'; const d=new Date(iso); if(is
 function formatDateDMY(iso){ if(!iso) return ''; const d=new Date(iso); if(isNaN(d.getTime())) return iso; const p=n=>String(n).padStart(2,'0'); return p(d.getDate())+'-'+p(d.getMonth()+1)+'-'+d.getFullYear(); }
 function daysUntil(iso){ if(!iso) return null; const d=new Date(iso+'T00:00:00'); if(isNaN(d.getTime())) return null; const today=new Date(); today.setHours(0,0,0,0); return Math.round((d-today)/86400000); }
 function addDaysIso(iso, days){ const d=new Date(iso+'T00:00:00'); if(isNaN(d.getTime())) return ''; d.setDate(d.getDate()+days); const p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
+function addYearsIso(iso, years){ const d=new Date(iso+'T00:00:00'); if(isNaN(d.getTime())) return ''; d.setFullYear(d.getFullYear()+years); const p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
 function nextId(prefix){ return prefix+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8); }
 
 function logActivity(action, recordType, recordLabel, linkHash){
@@ -1096,6 +1099,20 @@ function computeActiveAlerts(){
       key, dueDate,
       title: 'Preventive Maintenance Due',
       message: 'Preventive Maintenance for "'+escapeHtml(eq.name)+'"'+(station?' at '+escapeHtml(station.name):'')+' is due on '+formatDateDMY(dueDate)+'.'
+    });
+  });
+  DB.stationUPS.forEach(u=>{
+    if(!u.lastBatteryReplacementDate) return; // no baseline recorded yet; nothing to warn about
+    const dueDate = addYearsIso(u.lastBatteryReplacementDate, UPS_BATTERY_LIFESPAN_YEARS);
+    const d = daysUntil(dueDate);
+    if(d === null || d > UPS_BATTERY_ALERT_DAYS) return;
+    const key = 'upsbattery:'+u.id+':'+dueDate;
+    if(DB.dismissedAlerts.includes(key)) return;
+    const station = DB.stations.find(s=>s.id===u.stationId);
+    alerts.push({
+      key, dueDate,
+      title: 'UPS Battery Replacement Due',
+      message: 'UPS battery replacement at '+escapeHtml(station?station.name:'Unknown station')+' is due on '+formatDateDMY(dueDate)+' (installed '+formatDateDMY(u.lastBatteryReplacementDate)+').'
     });
   });
   alerts.sort((a,b)=>(a.dueDate||'').localeCompare(b.dueDate||''));
