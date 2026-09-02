@@ -1230,7 +1230,7 @@ function renderHomePage(){
     + '<div class="station-meta"><span>'+gloveCount+' hand glove'+(gloveCount===1?'':'s')+' registered</span></div>'
     + '<div class="station-card-footer"><a href="#/ppe" class="btn btn-station-open btn-sm">Open PPE &rarr;</a></div></div></div></div>'
     + '<div class="module-col"><div class="page-header"><div><h1>Engineering Modifications</h1>'
-    + '<div class="page-subtitle">Records of engineering modifications carried out across EMD</div></div></div>'
+    + '<div class="page-subtitle">Records of engineering modifications</div></div></div>'
     + '<div class="station-grid"><div class="station-card" data-module-link="#/modifications"><div class="station-tag">ENGINEERING MODIFICATIONS</div><h3>Engineering Modifications</h3>'
     + '<div class="station-meta"><span>'+modificationCount+' modification'+(modificationCount===1?'':'s')+' on record</span></div>'
     + '<div class="station-card-footer"><a href="#/modifications" class="btn btn-station-open btn-sm">Open Modifications &rarr;</a></div></div></div></div>'
@@ -5066,7 +5066,54 @@ function modDisciplineDisplay(record){
 function renderModificationsPage(){
   const app = document.getElementById('app');
   const admin = isAdmin();
-  const records = [...DB.engineeringModifications].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const stationOptions = [...DB.stations].sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+  const yearOptions = [...new Set(DB.engineeringModifications.map(r=>(r.date||'').slice(0,4)).filter(Boolean))].sort((a,b)=>b.localeCompare(a));
+
+  app.innerHTML =
+    '<div class="breadcrumb"><a href="#/">Home</a><span class="sep">/</span><span class="current">Engineering Modification Register</span></div>'
+    + '<div class="page-header"><div><div class="page-eyebrow">Engineering Modifications</div><h1>Engineering Modification Register</h1>'
+    + '<div class="page-subtitle">Records of engineering modifications carried out across EMD.</div></div>'
+    + (admin ? '<button class="btn btn-primary btn-sm" id="add-mod-btn">+ Add Engineering Modification</button>' : '')
+    + '</div>'
+    + '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:20px;">'
+    + '<div class="field" style="max-width:160px;"><label>Year</label><select id="mod-filter-year"><option value="">All Years</option>'
+    + yearOptions.map(y=>'<option value="'+y+'">'+y+'</option>').join('')
+    + '</select></div>'
+    + '<div class="field" style="max-width:280px;"><label>Station</label><select id="mod-filter-station"><option value="">All Stations</option>'
+    + stationOptions.map(s=>'<option value="'+escapeHtml(s.name)+'">'+escapeHtml(s.name)+'</option>').join('')
+    + '</select></div>'
+    + '<div class="field" style="max-width:280px; flex:1;"><label>Search</label><input type="text" id="mod-filter-text" placeholder="Search modifications\u2026"></div>'
+    + '</div>'
+    + '<div id="mod-table-wrap"></div>';
+
+  const addBtn = document.getElementById('add-mod-btn');
+  if(addBtn) addBtn.addEventListener('click', ()=>openModificationModal());
+  document.getElementById('mod-filter-year').addEventListener('change', updateModificationsTable);
+  document.getElementById('mod-filter-station').addEventListener('change', updateModificationsTable);
+  document.getElementById('mod-filter-text').addEventListener('input', updateModificationsTable);
+
+  updateModificationsTable();
+}
+
+function updateModificationsTable(){
+  const wrap = document.getElementById('mod-table-wrap');
+  if(!wrap) return;
+  const admin = isAdmin();
+  const year = document.getElementById('mod-filter-year').value;
+  const stationName = document.getElementById('mod-filter-station').value;
+  const searchText = document.getElementById('mod-filter-text').value.trim().toLowerCase();
+
+  let records = [...DB.engineeringModifications];
+  if(year) records = records.filter(r=>(r.date||'').slice(0,4)===year);
+  if(stationName) records = records.filter(r=>(r.stationNameSnapshot||'')===stationName);
+  if(searchText){
+    records = records.filter(r=>{
+      const equipmentLabel = r.scope==='Equipment-Level' ? (r.equipmentNameSnapshot || r.equipmentOtherText || '') : '';
+      const haystack = [r.modId, r.title, r.stationNameSnapshot, equipmentLabel, (r.executedBy||[]).join(' ')].join(' ').toLowerCase();
+      return haystack.includes(searchText);
+    });
+  }
+  records.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
 
   const rows = records.map(r=>{
     const stationLabel = r.stationNameSnapshot || '\u2014';
@@ -5085,33 +5132,64 @@ function renderModificationsPage(){
       + '<button class="btn btn-outline btn-sm" data-mod-view="'+r.id+'">View</button>'
       + (admin ? ' <button class="btn btn-outline btn-sm" data-mod-edit="'+r.id+'">Edit</button>' : '')
       + ' <button class="btn btn-outline btn-sm" data-mod-report="'+r.id+'">Generate Report</button>'
+      + (admin ? ' <button class="btn btn-danger btn-sm" data-mod-delete="'+r.id+'">Delete</button>' : '')
       + '</td></tr>';
   }).join('');
 
-  app.innerHTML =
-    '<div class="breadcrumb"><a href="#/">Home</a><span class="sep">/</span><span class="current">Engineering Modification Register</span></div>'
-    + '<div class="page-header"><div><div class="page-eyebrow">Engineering Modifications</div><h1>Engineering Modification Register</h1>'
-    + '<div class="page-subtitle">Records of engineering modifications carried out across EMD.</div></div>'
-    + (admin ? '<button class="btn btn-primary btn-sm" id="add-mod-btn">+ Add Engineering Modification</button>' : '')
-    + '</div>'
-    + (records.length===0
-      ? '<div class="empty-state"><h3>No modifications recorded yet</h3><p>'+(admin?'Add the first engineering modification above.':'Check back once an administrator has added modification records.')+'</p></div>'
-      : '<div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Modification ID</th><th>Date</th><th>Title</th><th>Scope</th><th>Station</th><th>Equipment</th><th>Discipline</th><th>Result</th><th>Executed By</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>');
+  const noRecordsAtAll = DB.engineeringModifications.length===0;
+  wrap.innerHTML = records.length===0
+    ? '<div class="empty-state"><h3>'+(noRecordsAtAll?'No modifications recorded yet':'No modification records found for the selected criteria.')+'</h3>'+(noRecordsAtAll?'<p>'+(admin?'Add the first engineering modification above.':'Check back once an administrator has added modification records.')+'</p>':'')+'</div>'
+    : '<div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Modification ID</th><th>Date</th><th>Title</th><th>Scope</th><th>Station</th><th>Equipment</th><th>Discipline</th><th>Result</th><th>Executed By</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 
-  const addBtn = document.getElementById('add-mod-btn');
-  if(addBtn) addBtn.addEventListener('click', ()=>openModificationModal());
-  app.querySelectorAll('[data-mod-view]').forEach(btn=>btn.addEventListener('click', ()=>{
+  wrap.querySelectorAll('[data-mod-view]').forEach(btn=>btn.addEventListener('click', ()=>{
     const rec = DB.engineeringModifications.find(m=>m.id===btn.dataset.modView);
     if(rec) viewModificationModal(rec);
   }));
-  app.querySelectorAll('[data-mod-edit]').forEach(btn=>btn.addEventListener('click', ()=>{
+  wrap.querySelectorAll('[data-mod-edit]').forEach(btn=>btn.addEventListener('click', ()=>{
     const rec = DB.engineeringModifications.find(m=>m.id===btn.dataset.modEdit);
     if(rec) openModificationModal(rec);
   }));
-  app.querySelectorAll('[data-mod-report]').forEach(btn=>btn.addEventListener('click', ()=>{
+  wrap.querySelectorAll('[data-mod-report]').forEach(btn=>btn.addEventListener('click', ()=>{
     const rec = DB.engineeringModifications.find(m=>m.id===btn.dataset.modReport);
     if(rec) openModificationReportModal(rec);
   }));
+  wrap.querySelectorAll('[data-mod-delete]').forEach(btn=>btn.addEventListener('click', ()=>{
+    confirmDeleteModification(btn.dataset.modDelete);
+  }));
+}
+
+function confirmDeleteModification(id){
+  const rec = DB.engineeringModifications.find(m=>m.id===id);
+  if(!rec) return;
+  openModal(
+    'Delete Engineering Modification?',
+    '<p>Are you sure you want to permanently delete this Engineering Modification record?</p>'
+    + '<p>This will also remove its associated photographs and post-modification drawing.</p>',
+    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-danger" id="mod-delete-confirm-btn">Delete</button>'
+  );
+  document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
+  document.getElementById('mod-delete-confirm-btn').addEventListener('click', async ()=>{
+    const confirmBtn = document.getElementById('mod-delete-confirm-btn');
+    confirmBtn.disabled = true; confirmBtn.textContent = 'Deleting\u2026';
+    try {
+      DB.engineeringModifications = DB.engineeringModifications.filter(m=>m.id!==id);
+      logActivity('deleted', 'Engineering Modification', rec.modId, null);
+      // Note: modificationIdCounters is intentionally left untouched, so remaining/future IDs are never renumbered or reused.
+      await saveDb();
+      MOD_PHOTO_SLOTS.forEach(s=>{
+        const pre = rec.prePhotos && rec.prePhotos[s.key]; if(pre && pre.fileId) driveDeleteFile(pre.fileId);
+        const post = rec.postPhotos && rec.postPhotos[s.key]; if(post && post.fileId) driveDeleteFile(post.fileId);
+      });
+      (rec.drawings||[]).forEach(d=>{ if(d.fileId) driveDeleteFile(d.fileId); });
+      closeModal();
+      toast('Engineering modification deleted.', 'success');
+      updateModificationsTable();
+    } catch(e){
+      DB.engineeringModifications.push(rec);
+      toast(e.message, 'error');
+      confirmBtn.disabled = false; confirmBtn.textContent = 'Delete';
+    }
+  });
 }
 
 function modEquipmentOptionsHtml(stationId, selectedEquipmentId){
