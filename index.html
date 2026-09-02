@@ -573,6 +573,12 @@ const PM_PHOTO_SLOTS = [
 const BREAKDOWN_PROBLEM_OPTIONS = ['Equipment not starting','Equipment tripped','High vibration','Abnormal Sound/Bearing noise','Fire','High current','Smoke Emission from Motor/Panel','Burning Smell','Contactor/Relay Chattering or Abnormal Sound','Sparking/Flashover','Earth Fault','Control Supply Issue','VFD Fault','Other'];
 const BREAKDOWN_CATEGORY_OPTIONS = ['Electrical','Mechanical','Instrumentation','VFD','Process'];
 const BREAKDOWN_CONTRIBUTING_FACTORS = ['Loose cable/connection','Loose terminal','Limit Switches/Sensors/Contacts','Overload','Single Phasing','Mechanical jamming','Bearing failure','Insulation failure','Cooling failure','Moisture ingress','VFD fault','Contactor/MCCB failure','Human error','Other'];
+const MOD_PHOTO_SLOTS = [
+  { key:'photo1', label:'Photograph 1' },
+  { key:'photo2', label:'Photograph 2' },
+  { key:'photo3', label:'Photograph 3' }
+];
+const MOD_DISCIPLINE_OPTIONS = ['Electrical','Mechanical','Instrumentation','Automation / PLC','Control Logic','Civil','Safety','Other'];
 const BREAKDOWN_PHOTO_SLOTS = [
   { key: 'photo1', label: 'Photograph 1' },
   { key: 'photo2', label: 'Photograph 2' },
@@ -816,6 +822,8 @@ async function fetchAndNormalizeDb(allowRetry){
   fresh.pmRecords = fresh.pmRecords || [];
   fresh.accessList = fresh.accessList || [];
   fresh.activityLog = fresh.activityLog || [];
+  fresh.engineeringModifications = fresh.engineeringModifications || [];
+  fresh.modificationIdCounters = fresh.modificationIdCounters || {};
   fresh.vibrationRecords.forEach(r=>{ if(r.remarks===undefined || r.remarks===null) r.remarks = ''; });
   fresh.equipment.forEach(e=>{ if(!e.tier) e.tier = 'Main'; });
   return fresh;
@@ -1007,6 +1015,7 @@ function renderRoute(){
   else if(hash === '#/team') renderTeamPage();
   else if(hash === '#/contracts') renderContractsPage();
   else if(contractMatch) renderContractPage(decodeURIComponent(contractMatch[1]));
+  else if(hash === '#/modifications') renderModificationsPage();
   else if(hash === '#/stations') renderAllStationsPage();
   else if(hash === '#/pm-search') renderPMSearchPage();
   else if(hash === '#/breakdown-search') renderBreakdownSearchPage();
@@ -1165,6 +1174,7 @@ function renderHomePage(){
   const gloveCount = DB.handGloves.length;
   const teamCount = DB.executives.length + DB.nonExecutives.length;
   const contractCount = DB.contracts.length;
+  const modificationCount = DB.engineeringModifications.length;
   const pmCount = DB.pmRecords.length;
   const equipmentBreakdownCount = DB.breakdownHistory.length;
   const earthPitRecordCount = DB.earthPitRecords.length;
@@ -1219,6 +1229,11 @@ function renderHomePage(){
     + '<div class="station-grid"><div class="station-card" data-module-link="#/ppe"><div class="station-tag">PPE MANAGEMENT</div><h3>PPEs</h3>'
     + '<div class="station-meta"><span>'+gloveCount+' hand glove'+(gloveCount===1?'':'s')+' registered</span></div>'
     + '<div class="station-card-footer"><a href="#/ppe" class="btn btn-station-open btn-sm">Open PPE &rarr;</a></div></div></div></div>'
+    + '<div class="module-col"><div class="page-header"><div><h1>Engineering Modifications</h1>'
+    + '<div class="page-subtitle">Records of engineering modifications carried out across EMD</div></div></div>'
+    + '<div class="station-grid"><div class="station-card" data-module-link="#/modifications"><div class="station-tag">ENGINEERING MODIFICATIONS</div><h3>Engineering Modifications</h3>'
+    + '<div class="station-meta"><span>'+modificationCount+' modification'+(modificationCount===1?'':'s')+' on record</span></div>'
+    + '<div class="station-card-footer"><a href="#/modifications" class="btn btn-station-open btn-sm">Open Modifications &rarr;</a></div></div></div></div>'
     + '<div class="module-col"><div class="page-header"><div><h1>Running Contracts</h1>'
     + '<div class="page-subtitle">Active Maintenance/Service Contracts</div></div></div>'
     + '<div class="station-grid"><div class="station-card" data-module-link="#/contracts"><div class="station-tag">RUNNING CONTRACTS</div><h3>Running Contracts</h3>'
@@ -5032,6 +5047,534 @@ async function deleteContractDoc(id, contractId, docType){
     toast('Document deleted.', 'success');
     renderContractDocsTab(contractId, docType);
   } catch(e){ toast(e.message, 'error'); }
+}
+
+/* ============================================================
+   ENGINEERING MODIFICATIONS
+   ============================================================ */
+function nextModificationId(dateStr){
+  const year = (dateStr && dateStr.slice(0,4)) || String(new Date().getFullYear());
+  DB.modificationIdCounters = DB.modificationIdCounters || {};
+  DB.modificationIdCounters[year] = (DB.modificationIdCounters[year]||0) + 1;
+  return 'EM-'+year+'-'+String(DB.modificationIdCounters[year]).padStart(3,'0');
+}
+
+function modDisciplineDisplay(record){
+  return (record.discipline||[]).map(d=>d==='Other'?(record.disciplineOther||'Other'):d).join(', ') || '\u2014';
+}
+
+function renderModificationsPage(){
+  const app = document.getElementById('app');
+  const admin = isAdmin();
+  const records = [...DB.engineeringModifications].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+
+  const rows = records.map(r=>{
+    const stationLabel = r.stationNameSnapshot || '\u2014';
+    const equipmentLabel = r.scope==='Equipment-Level' ? (r.equipmentNameSnapshot || r.equipmentOtherText || '\u2014') : '\u2014';
+    return '<tr>'
+      + '<td class="mono" data-mobile-label="Modification ID">'+escapeHtml(r.modId)+'</td>'
+      + '<td data-mobile-label="Date">'+formatDateDMY(r.date)+'</td>'
+      + '<td data-mobile-label="Title">'+escapeHtml(r.title||'\u2014')+'</td>'
+      + '<td data-mobile-label="Scope">'+escapeHtml(r.scope||'\u2014')+'</td>'
+      + '<td data-mobile-label="Station">'+escapeHtml(stationLabel)+'</td>'
+      + '<td data-mobile-label="Equipment">'+escapeHtml(equipmentLabel)+'</td>'
+      + '<td data-mobile-label="Discipline">'+escapeHtml(modDisciplineDisplay(r))+'</td>'
+      + '<td data-mobile-label="Result">'+escapeHtml(r.resultAchieved||'\u2014')+'</td>'
+      + '<td data-mobile-label="Executed By">'+escapeHtml((r.executedBy||[]).join(', ')||'\u2014')+'</td>'
+      + '<td class="row-actions" data-mobile-label="Actions">'
+      + '<button class="btn btn-outline btn-sm" data-mod-view="'+r.id+'">View</button>'
+      + (admin ? ' <button class="btn btn-outline btn-sm" data-mod-edit="'+r.id+'">Edit</button>' : '')
+      + ' <button class="btn btn-outline btn-sm" data-mod-report="'+r.id+'">Generate Report</button>'
+      + '</td></tr>';
+  }).join('');
+
+  app.innerHTML =
+    '<div class="breadcrumb"><a href="#/">Home</a><span class="sep">/</span><span class="current">Engineering Modification Register</span></div>'
+    + '<div class="page-header"><div><div class="page-eyebrow">Engineering Modifications</div><h1>Engineering Modification Register</h1>'
+    + '<div class="page-subtitle">Records of engineering modifications carried out across EMD.</div></div>'
+    + (admin ? '<button class="btn btn-primary btn-sm" id="add-mod-btn">+ Add Engineering Modification</button>' : '')
+    + '</div>'
+    + (records.length===0
+      ? '<div class="empty-state"><h3>No modifications recorded yet</h3><p>'+(admin?'Add the first engineering modification above.':'Check back once an administrator has added modification records.')+'</p></div>'
+      : '<div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Modification ID</th><th>Date</th><th>Title</th><th>Scope</th><th>Station</th><th>Equipment</th><th>Discipline</th><th>Result</th><th>Executed By</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>');
+
+  const addBtn = document.getElementById('add-mod-btn');
+  if(addBtn) addBtn.addEventListener('click', ()=>openModificationModal());
+  app.querySelectorAll('[data-mod-view]').forEach(btn=>btn.addEventListener('click', ()=>{
+    const rec = DB.engineeringModifications.find(m=>m.id===btn.dataset.modView);
+    if(rec) viewModificationModal(rec);
+  }));
+  app.querySelectorAll('[data-mod-edit]').forEach(btn=>btn.addEventListener('click', ()=>{
+    const rec = DB.engineeringModifications.find(m=>m.id===btn.dataset.modEdit);
+    if(rec) openModificationModal(rec);
+  }));
+  app.querySelectorAll('[data-mod-report]').forEach(btn=>btn.addEventListener('click', ()=>{
+    const rec = DB.engineeringModifications.find(m=>m.id===btn.dataset.modReport);
+    if(rec) openModificationReportModal(rec);
+  }));
+}
+
+function modEquipmentOptionsHtml(stationId, selectedEquipmentId){
+  const options = DB.equipment.filter(e=>e.stationId===stationId).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+  return '<option value="">\u2014</option>'
+    + options.map(e=>'<option value="'+e.id+'" '+(selectedEquipmentId===e.id?'selected':'')+'>'+escapeHtml(e.name)+'</option>').join('')
+    + '<option value="__other__">Other / Not Listed</option>';
+}
+
+function openModificationModal(record){
+  const teamMembers = getAllTeamMembers();
+  const selectedTeam = (record && record.executedBy) || [];
+  const selectedDiscipline = (record && record.discipline) || [];
+  const stations = [...DB.stations].sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+  const isEquipOther = Boolean(record && record.scope==='Equipment-Level' && !record.equipmentId && record.equipmentOtherText);
+
+  // Drawings staged in-memory during this modal session: existing (already uploaded) + pending (chosen, not yet uploaded).
+  const existingDrawings = (record && record.drawings) ? [...record.drawings] : [];
+  let pendingDrawings = []; // { tempId, title, file }
+  const drawingsToDelete = new Set();
+
+  const teamCheckboxes = teamMembers.length
+    ? teamMembers.map(name=>'<label style="display:flex; align-items:center; gap:6px; font-weight:400; padding:3px 0;"><input type="checkbox" class="mod-team-cb" value="'+escapeHtml(name)+'" '+(selectedTeam.includes(name)?'checked':'')+'> '+escapeHtml(name)+'</label>').join('')
+    : '<div class="helper-text">No team members found. Add people under Our Team first.</div>';
+
+  const disciplineCheckboxes = MOD_DISCIPLINE_OPTIONS.map(d=>'<label style="display:flex; align-items:center; gap:6px; font-weight:400; padding:3px 0;"><input type="checkbox" class="mod-discipline-cb" value="'+escapeHtml(d)+'" '+(selectedDiscipline.includes(d)?'checked':'')+'> '+escapeHtml(d)+'</label>').join('');
+
+  const stationOptionsHtml = '<option value="">\u2014</option>' + stations.map(s=>'<option value="'+s.id+'" '+((record&&record.stationId)===s.id?'selected':'')+'>'+escapeHtml(s.name)+'</option>').join('');
+
+  const photoFieldHtml = (slotArr, existingPhotos, prefix)=> slotArr.map(slot=>{
+    const existing = existingPhotos && existingPhotos[slot.key];
+    return '<div class="field"><label>'+slot.label+' (optional &mdash; JPG, JPEG, PNG)</label>'
+      + (existing && existing.fileId ? '<div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;"><img src="'+driveViewUrl(existing.fileId)+'" alt="Current" style="width:44px;height:44px;object-fit:cover;border-radius:4px;border:1px solid var(--color-border);"><label style="font-weight:400; display:flex; align-items:center; gap:6px;"><input type="checkbox" data-mod-photo-remove="'+prefix+'-'+slot.key+'"> Remove current photo</label></div>' : '')
+      + '<input type="file" data-mod-photo-input="'+prefix+'-'+slot.key+'" accept=".jpg,.jpeg,.png"></div>';
+  }).join('');
+
+  const drawingsListId = 'mod-drawings-list';
+  const renderDrawingsListHtml = ()=>{
+    const existingRows = existingDrawings.filter(d=>!drawingsToDelete.has(d.id)).map(d=>
+      '<div class="drawing-card"><div class="drawing-icon">'+(getExtension(d.originalName)||'FILE').slice(0,4).toUpperCase()+'</div>'
+      + '<div class="drawing-title">'+escapeHtml(d.title)+'</div>'
+      + '<div class="drawing-sub">Uploaded '+formatDate(d.uploadedAt)+'</div>'
+      + '<div class="drawing-card-footer"><div style="display:flex; gap:6px;">'
+      + '<button type="button" class="btn btn-outline btn-sm" data-mod-drawing-view="'+d.id+'">View</button>'
+      + '<a class="btn btn-outline btn-sm" href="'+driveDownloadUrl(d.fileId)+'" target="_blank" rel="noopener">Download</a></div>'
+      + '<button type="button" class="btn btn-danger btn-sm" data-mod-drawing-delete="'+d.id+'">Delete</button>'
+      + '</div></div>'
+    ).join('');
+    const pendingRows = pendingDrawings.map(p=>
+      '<div class="drawing-card"><div class="drawing-icon">'+(getExtension(p.file.name)||'FILE').slice(0,4).toUpperCase()+'</div>'
+      + '<div class="drawing-title">'+escapeHtml(p.title||p.file.name)+'</div>'
+      + '<div class="drawing-sub">Pending upload &mdash; will be saved with this record</div>'
+      + '<div class="drawing-card-footer"><div></div><button type="button" class="btn btn-outline btn-sm" data-mod-pending-remove="'+p.tempId+'">Remove</button></div></div>'
+    ).join('');
+    const combined = existingRows + pendingRows;
+    return combined ? '<div class="drawing-list">'+combined+'</div>' : '<div class="helper-text">No drawings attached yet.</div>';
+  };
+
+  openModal(
+    record ? 'Edit Engineering Modification' : 'Add Engineering Modification',
+    '<div id="modal-form-error"></div>'
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:0 0 8px;">Basic Information</h3>'
+    + '<div class="field-row"><div class="field"><label>Modification Date</label><input type="date" id="mf-date" value="'+(record?record.date||'':'')+'"></div>'
+    + '<div class="field"><label>Modification Scope</label><select id="mf-scope"><option value="">\u2014</option><option value="Station-Level" '+((record&&record.scope)==='Station-Level'?'selected':'')+'>Station-Level</option><option value="Equipment-Level" '+((record&&record.scope)==='Equipment-Level'?'selected':'')+'>Equipment-Level</option></select></div></div>'
+    + '<div class="field"><label>Modification Title</label><input type="text" id="mf-title" value="'+escapeHtml(record?record.title||'':'')+'" placeholder="e.g. Modification of R-1 Booster Motor starting circuit"></div>'
+    + '<div class="field" id="mf-station-field" style="display:none;"><label>Station</label><select id="mf-station">'+stationOptionsHtml+'</select></div>'
+    + '<div class="field" id="mf-equipment-field" style="display:none;"><label>Equipment</label><select id="mf-equipment"></select></div>'
+    + '<div class="field" id="mf-equipment-other-field" style="display:'+(isEquipOther?'flex':'none')+';"><label>Specify Equipment</label><input type="text" id="mf-equipment-other" value="'+escapeHtml(record?record.equipmentOtherText||'':'')+'"></div>'
+    + '<div class="field"><label>Reason for Modification</label><textarea id="mf-reason">'+escapeHtml(record?record.reason||'':'')+'</textarea></div>'
+    + '<div class="field"><label>Modification Discipline</label><div style="max-height:160px; overflow-y:auto; border:1px solid var(--color-border); border-radius:6px; padding:8px 12px;">'+disciplineCheckboxes+'</div></div>'
+    + '<div class="field" id="mf-discipline-other-field" style="display:'+(selectedDiscipline.includes('Other')?'flex':'none')+';"><label>Specify Other Discipline</label><input type="text" id="mf-discipline-other" value="'+escapeHtml(record?record.disciplineOther||'':'')+'"></div>'
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:20px 0 8px;">Modification Details</h3>'
+    + '<div class="field"><label>Description of Modification Work</label><textarea id="mf-description" style="min-height:140px;">'+escapeHtml(record?record.description||'':'')+'</textarea></div>'
+    + '<div class="field"><label>Intended Result Achieved</label><select id="mf-result"><option value="">\u2014</option><option value="Yes" '+((record&&record.resultAchieved)==='Yes'?'selected':'')+'>Yes</option><option value="No" '+((record&&record.resultAchieved)==='No'?'selected':'')+'>No</option></select></div>'
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:20px 0 8px;">Pre-Modification Photographs</h3>'
+    + photoFieldHtml(MOD_PHOTO_SLOTS, record?record.prePhotos:null, 'pre')
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:20px 0 8px;">Post-Modification Photographs</h3>'
+    + photoFieldHtml(MOD_PHOTO_SLOTS, record?record.postPhotos:null, 'post')
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:20px 0 8px;">Post-Modification Drawing(s)</h3>'
+    + '<div id="'+drawingsListId+'">'+renderDrawingsListHtml()+'</div>'
+    + '<div class="field" style="margin-top:10px;"><label>Drawing Title</label><input type="text" id="mf-drawing-title" placeholder="e.g. Post-modification wiring diagram"></div>'
+    + '<div class="field"><label>Drawing File (PDF, JPG, JPEG, PNG)</label><input type="file" id="mf-drawing-file" accept=".pdf,.jpg,.jpeg,.png"></div>'
+    + '<button type="button" class="btn btn-outline btn-sm" id="mf-add-drawing-btn" style="margin-bottom:16px;">+ Add Drawing</button>'
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:20px 0 8px;">Modification Executed By</h3>'
+    + '<div class="field"><div style="max-height:160px; overflow-y:auto; border:1px solid var(--color-border); border-radius:6px; padding:8px 12px;">'+teamCheckboxes+'</div></div>',
+    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Save</button>'
+  );
+  document.querySelector('#modal-overlay .modal').style.maxWidth = '760px';
+
+  const scopeSelect = document.getElementById('mf-scope');
+  const stationField = document.getElementById('mf-station-field');
+  const equipmentField = document.getElementById('mf-equipment-field');
+  const equipmentOtherField = document.getElementById('mf-equipment-other-field');
+  const stationSelect = document.getElementById('mf-station');
+  const equipmentSelect = document.getElementById('mf-equipment');
+
+  const refreshScopeFields = ()=>{
+    const scope = scopeSelect.value;
+    if(scope==='Station-Level'){
+      stationField.style.display = 'flex';
+      equipmentField.style.display = 'none';
+      equipmentOtherField.style.display = 'none';
+    } else if(scope==='Equipment-Level'){
+      stationField.style.display = 'flex';
+      equipmentField.style.display = 'flex';
+    } else {
+      stationField.style.display = 'none';
+      equipmentField.style.display = 'none';
+      equipmentOtherField.style.display = 'none';
+    }
+  };
+  const refreshEquipmentOptions = ()=>{
+    const selectedEquipId = record && scopeSelect.value==='Equipment-Level' ? record.equipmentId : '';
+    equipmentSelect.innerHTML = modEquipmentOptionsHtml(stationSelect.value, selectedEquipId);
+    if(isEquipOther && record && stationSelect.value===record.stationId){ equipmentSelect.value = '__other__'; }
+    equipmentOtherField.style.display = (scopeSelect.value==='Equipment-Level' && equipmentSelect.value==='__other__') ? 'flex' : 'none';
+  };
+  scopeSelect.addEventListener('change', ()=>{ refreshScopeFields(); refreshEquipmentOptions(); });
+  stationSelect.addEventListener('change', refreshEquipmentOptions);
+  equipmentSelect.addEventListener('change', ()=>{
+    equipmentOtherField.style.display = (scopeSelect.value==='Equipment-Level' && equipmentSelect.value==='__other__') ? 'flex' : 'none';
+  });
+  refreshScopeFields();
+  if(scopeSelect.value==='Equipment-Level'){ refreshEquipmentOptions(); }
+
+  document.querySelectorAll('.mod-discipline-cb').forEach(cb=>cb.addEventListener('change', ()=>{
+    const anyOther = Array.from(document.querySelectorAll('.mod-discipline-cb:checked')).some(c=>c.value==='Other');
+    document.getElementById('mf-discipline-other-field').style.display = anyOther ? 'flex' : 'none';
+  }));
+
+  const wireDrawingButtons = ()=>{
+    document.querySelectorAll('[data-mod-drawing-view]').forEach(btn=>btn.addEventListener('click', ()=>{
+      const d = existingDrawings.find(x=>x.id===btn.dataset.modDrawingView);
+      if(!d) return;
+      const ext = getExtension(d.originalName);
+      if(IMAGE_EXTENSIONS.includes(ext)) openPreviewModal({ kind:'drive-image', url:driveViewUrl(d.fileId), title:d.title });
+      else if(ext==='pdf') openPreviewModal({ kind:'drive-pdf', previewUrl:drivePdfPreviewUrl(d.fileId), title:d.title });
+      else openPreviewModal({ kind:'unsupported', downloadUrl:driveDownloadUrl(d.fileId), title:d.title });
+    }));
+    document.querySelectorAll('[data-mod-drawing-delete]').forEach(btn=>btn.addEventListener('click', ()=>{
+      drawingsToDelete.add(btn.dataset.modDrawingDelete);
+      document.getElementById(drawingsListId).innerHTML = renderDrawingsListHtml();
+      wireDrawingButtons();
+    }));
+    document.querySelectorAll('[data-mod-pending-remove]').forEach(btn=>btn.addEventListener('click', ()=>{
+      pendingDrawings = pendingDrawings.filter(p=>p.tempId!==btn.dataset.modPendingRemove);
+      document.getElementById(drawingsListId).innerHTML = renderDrawingsListHtml();
+      wireDrawingButtons();
+    }));
+  };
+  wireDrawingButtons();
+
+  document.getElementById('mf-add-drawing-btn').addEventListener('click', ()=>{
+    const titleInput = document.getElementById('mf-drawing-title');
+    const fileInput = document.getElementById('mf-drawing-file');
+    const errBox = document.getElementById('modal-form-error');
+    if(!fileInput.files.length){ errBox.innerHTML = '<div class="form-error">Choose a file before adding a drawing.</div>'; return; }
+    const file = fileInput.files[0];
+    const ext = getExtension(file.name);
+    if(!['pdf','jpg','jpeg','png'].includes(ext)){ errBox.innerHTML = '<div class="form-error">Drawing must be PDF, JPG, JPEG, or PNG.</div>'; return; }
+    errBox.innerHTML = '';
+    pendingDrawings.push({ tempId: nextId('tmpdrw'), title: titleInput.value.trim()||file.name, file });
+    titleInput.value = '';
+    fileInput.value = '';
+    document.getElementById(drawingsListId).innerHTML = renderDrawingsListHtml();
+    wireDrawingButtons();
+  });
+
+  document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
+  document.getElementById('modal-save-btn').addEventListener('click', async ()=>{
+    const date = document.getElementById('mf-date').value;
+    const title = document.getElementById('mf-title').value.trim();
+    const scope = scopeSelect.value;
+    const errBox = document.getElementById('modal-form-error');
+    if(!date){ errBox.innerHTML = '<div class="form-error">Modification Date is required.</div>'; return; }
+    if(!scope){ errBox.innerHTML = '<div class="form-error">Modification Scope is required.</div>'; return; }
+    const stationId = stationSelect.value;
+    if(!stationId){ errBox.innerHTML = '<div class="form-error">Station is required.</div>'; return; }
+    let equipmentId = '', equipmentOtherText = '';
+    if(scope==='Equipment-Level'){
+      if(equipmentSelect.value==='__other__'){
+        equipmentOtherText = document.getElementById('mf-equipment-other').value.trim();
+        if(!equipmentOtherText){ errBox.innerHTML = '<div class="form-error">Please specify the equipment.</div>'; return; }
+      } else if(!equipmentSelect.value){
+        errBox.innerHTML = '<div class="form-error">Please select an equipment, or choose Other / Not Listed.</div>';
+        return;
+      } else {
+        equipmentId = equipmentSelect.value;
+      }
+    }
+    const discipline = Array.from(document.querySelectorAll('.mod-discipline-cb:checked')).map(cb=>cb.value);
+    const disciplineOther = document.getElementById('mf-discipline-other').value.trim();
+    const executedBy = Array.from(document.querySelectorAll('.mod-team-cb:checked')).map(cb=>cb.value);
+
+    const station = DB.stations.find(s=>s.id===stationId);
+    const equipmentItem = equipmentId ? DB.equipment.find(e=>e.id===equipmentId) : null;
+
+    const saveBtn = document.getElementById('modal-save-btn');
+    saveBtn.disabled = true; saveBtn.textContent = 'Saving\u2026';
+    try {
+      const prePhotos = record ? Object.assign({}, record.prePhotos||{}) : {};
+      const postPhotos = record ? Object.assign({}, record.postPhotos||{}) : {};
+      const photoGroups = [ { slots:MOD_PHOTO_SLOTS, photos:prePhotos, prefix:'pre' }, { slots:MOD_PHOTO_SLOTS, photos:postPhotos, prefix:'post' } ];
+      for(const group of photoGroups){
+        for(const slot of group.slots){
+          const key = group.prefix+'-'+slot.key;
+          const fileInput = document.querySelector('[data-mod-photo-input="'+key+'"]');
+          const removeCb = document.querySelector('[data-mod-photo-remove="'+key+'"]');
+          if(fileInput && fileInput.files.length){
+            const existing = group.photos[slot.key];
+            if(existing && existing.fileId) driveDeleteFile(existing.fileId);
+            let file = fileInput.files[0];
+            const ext = getExtension(file.name);
+            if(!['jpg','jpeg','png'].includes(ext)) throw new Error(slot.label+' must be JPG, JPEG, or PNG.');
+            saveBtn.textContent = 'Compressing photos\u2026';
+            file = await compressImageToTarget(file, 200*1024, 1600);
+            saveBtn.textContent = 'Saving\u2026';
+            const fileId = await driveUploadBinary(file, CONFIG.UPLOADS_FOLDER_ID);
+            await driveSetPublicReadable(fileId);
+            group.photos[slot.key] = { fileId, originalName: file.name };
+          } else if(removeCb && removeCb.checked){
+            const existing = group.photos[slot.key];
+            if(existing && existing.fileId) driveDeleteFile(existing.fileId);
+            group.photos[slot.key] = null;
+          }
+        }
+      }
+
+      // Drawings: delete marked-for-removal, upload newly staged ones.
+      let drawings = existingDrawings.filter(d=>!drawingsToDelete.has(d.id));
+      for(const del of existingDrawings.filter(d=>drawingsToDelete.has(d.id))){
+        if(del.fileId) driveDeleteFile(del.fileId);
+      }
+      for(const pending of pendingDrawings){
+        saveBtn.textContent = 'Uploading drawings\u2026';
+        const fileId = await driveUploadBinary(pending.file, CONFIG.UPLOADS_FOLDER_ID);
+        await driveSetPublicReadable(fileId);
+        drawings.push({ id: nextId('emdrw'), title: pending.title, fileId, originalName: pending.file.name, sizeBytes: pending.file.size, uploadedAt: new Date().toISOString(), uploadedBy: currentUserEmail||'admin' });
+      }
+      saveBtn.textContent = 'Saving\u2026';
+
+      const fields = {
+        date, title, scope,
+        stationId, stationNameSnapshot: station?station.name:'',
+        equipmentId, equipmentNameSnapshot: equipmentItem?equipmentItem.name:'', equipmentOtherText,
+        reason: document.getElementById('mf-reason').value.trim(),
+        discipline, disciplineOther,
+        description: document.getElementById('mf-description').value.trim(),
+        resultAchieved: document.getElementById('mf-result').value,
+        prePhotos, postPhotos, drawings, executedBy
+      };
+
+      let newRecord = null, backup = null, logEntry = null;
+      if(record){
+        backup = Object.assign({}, record);
+        Object.assign(record, fields);
+        logEntry = logActivity('edited', 'Engineering Modification', record.modId, '#/modifications');
+      } else {
+        const modId = nextModificationId(date);
+        newRecord = Object.assign({ id: nextId('em'), modId, recordedBy: currentUserEmail||'admin', createdAt: new Date().toISOString() }, fields);
+        DB.engineeringModifications.push(newRecord);
+        logEntry = logActivity('added', 'Engineering Modification', modId, '#/modifications');
+      }
+      try {
+        await saveDb();
+      } catch(saveErr){
+        if(newRecord){ DB.engineeringModifications = DB.engineeringModifications.filter(r=>r!==newRecord); }
+        else if(record && backup){ Object.assign(record, backup); }
+        if(logEntry){ DB.activityLog = (DB.activityLog||[]).filter(e=>e!==logEntry); }
+        throw saveErr;
+      }
+      closeModal();
+      toast('Engineering modification saved.', 'success');
+      renderModificationsPage();
+    } catch(e){
+      console.error('Engineering Modification save failed:', e);
+      errBox.innerHTML = '<div class="form-error">'+escapeHtml(e.message||String(e))+' (Nothing was saved -- please try again.)</div>';
+      errBox.scrollIntoView({behavior:'smooth', block:'center'});
+      saveBtn.disabled=false; saveBtn.textContent='Save';
+    }
+  });
+}
+
+function modPhotoThumbsHtml(photos){
+  const items = MOD_PHOTO_SLOTS.map(slot=>({slot, photo: photos && photos[slot.key]})).filter(p=>p.photo && p.photo.fileId);
+  if(!items.length) return '<div class="helper-text">None attached.</div>';
+  return '<div style="display:flex; flex-wrap:wrap; gap:10px;">' + items.map(p=>
+    '<a href="'+driveViewUrl(p.photo.fileId)+'" target="_blank" rel="noopener" title="'+escapeHtml(p.slot.label)+'"><img src="'+driveViewUrl(p.photo.fileId)+'" alt="'+escapeHtml(p.slot.label)+'" style="width:80px;height:80px;object-fit:cover;border-radius:6px;border:1px solid var(--color-border);"></a>'
+  ).join('') + '</div>';
+}
+
+function viewModificationModal(record){
+  const stationLabel = record.stationNameSnapshot || '\u2014';
+  const equipmentLabel = record.scope==='Equipment-Level' ? (record.equipmentNameSnapshot || record.equipmentOtherText || '\u2014') : '\u2014';
+  const drawingsHtml = (record.drawings||[]).length
+    ? '<div class="drawing-list">' + record.drawings.map(d=>
+        '<div class="drawing-card"><div class="drawing-icon">'+(getExtension(d.originalName)||'FILE').slice(0,4).toUpperCase()+'</div>'
+        + '<div class="drawing-title">'+escapeHtml(d.title)+'</div>'
+        + '<div class="drawing-sub">Uploaded '+formatDate(d.uploadedAt)+'</div>'
+        + '<div class="drawing-card-footer"><div style="display:flex; gap:6px;">'
+        + '<button type="button" class="btn btn-outline btn-sm" data-modview-drawing="'+d.id+'">View</button>'
+        + '<a class="btn btn-outline btn-sm" href="'+driveDownloadUrl(d.fileId)+'" target="_blank" rel="noopener">Download</a></div></div></div>'
+      ).join('') + '</div>'
+    : '<div class="helper-text">None attached.</div>';
+
+  const admin = isAdmin();
+  openModal(
+    'Engineering Modification Record',
+    '<div class="spec-sheet" style="margin-bottom:4px;"><div class="spec-grid">'
+    + '<div class="spec-cell"><div class="spec-label">Modification ID</div><div class="spec-value">'+escapeHtml(record.modId)+'</div></div>'
+    + '<div class="spec-cell"><div class="spec-label">Modification Date</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+formatDateDMY(record.date)+'</div></div>'
+    + '<div class="spec-cell"><div class="spec-label">Modification Scope</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(record.scope||'\u2014')+'</div></div>'
+    + '<div class="spec-cell"><div class="spec-label">Station</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(stationLabel)+'</div></div>'
+    + '<div class="spec-cell"><div class="spec-label">Equipment</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(equipmentLabel)+'</div></div>'
+    + '<div class="spec-cell notes-cell"><div class="spec-label">Modification Title</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(record.title||'\u2014')+'</div></div>'
+    + '</div></div>'
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:16px 0 6px;">Reason for Modification</h3>'
+    + '<div class="spec-value" style="font-family:var(--font-body); font-weight:400; white-space:pre-wrap;">'+escapeHtml(record.reason||'\u2014')+'</div>'
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:16px 0 6px;">Modification Discipline</h3>'
+    + '<div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(modDisciplineDisplay(record))+'</div>'
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:16px 0 6px;">Description of Modification Work</h3>'
+    + '<div class="spec-value" style="font-family:var(--font-body); font-weight:400; white-space:pre-wrap;">'+escapeHtml(record.description||'\u2014')+'</div>'
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:16px 0 6px;">Intended Result Achieved</h3>'
+    + '<div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(record.resultAchieved||'\u2014')+'</div>'
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:16px 0 6px;">Pre-Modification Photographs</h3>'
+    + modPhotoThumbsHtml(record.prePhotos)
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:16px 0 6px;">Post-Modification Photographs</h3>'
+    + modPhotoThumbsHtml(record.postPhotos)
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:16px 0 6px;">Post-Modification Drawing(s)</h3>'
+    + drawingsHtml
+    + '<h3 style="font-family:var(--font-display); font-size:15px; margin:16px 0 6px;">Modification Executed By</h3>'
+    + '<div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml((record.executedBy||[]).join(', ')||'\u2014')+'</div>',
+    '<button class="btn btn-outline" id="modal-cancel-btn">Close</button>'
+    + (admin ? '<button class="btn btn-outline" id="modview-edit-btn">Edit</button>' : '')
+    + '<button class="btn btn-primary" id="modview-report-btn">Generate Report</button>'
+  );
+  document.querySelector('#modal-overlay .modal').style.maxWidth = '760px';
+  document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
+  const editBtn = document.getElementById('modview-edit-btn');
+  if(editBtn) editBtn.addEventListener('click', ()=>{ closeModal(); openModificationModal(record); });
+  document.getElementById('modview-report-btn').addEventListener('click', ()=>{ closeModal(); openModificationReportModal(record); });
+  document.querySelectorAll('[data-modview-drawing]').forEach(btn=>btn.addEventListener('click', ()=>{
+    const d = (record.drawings||[]).find(x=>x.id===btn.dataset.modviewDrawing);
+    if(!d) return;
+    const ext = getExtension(d.originalName);
+    if(IMAGE_EXTENSIONS.includes(ext)) openPreviewModal({ kind:'drive-image', url:driveViewUrl(d.fileId), title:d.title });
+    else if(ext==='pdf') openPreviewModal({ kind:'drive-pdf', previewUrl:drivePdfPreviewUrl(d.fileId), title:d.title });
+    else openPreviewModal({ kind:'unsupported', downloadUrl:driveDownloadUrl(d.fileId), title:d.title });
+  }));
+}
+
+/* ---- Engineering Modification Report (client-side PDF via jsPDF) ---- */
+async function buildModificationReportPdf(record){
+  await ensureJsPDFLoaded();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'pt', format:'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 40;
+  let y = margin;
+
+  const stationLabel = record.stationNameSnapshot || '\u2014';
+  const equipmentLabel = record.scope==='Equipment-Level' ? (record.equipmentNameSnapshot || record.equipmentOtherText || '\u2014') : '\u2014';
+
+  const ensureSpace = (needed)=>{ if(y + needed > pageH - margin){ doc.addPage(); y = margin; } };
+  const section = (label, value)=>{
+    const maxWidth = pageW-margin*2;
+    ensureSpace(pdfFieldHeight(doc, maxWidth, value));
+    y = pdfField(doc, margin, y, maxWidth, label, value);
+  };
+
+  try { if(SAIL_LOGO_DATA_URI) doc.addImage(SAIL_LOGO_DATA_URI, 'PNG', margin, y, 60, 40); } catch(e){}
+  doc.setFont('helvetica','bold'); doc.setFontSize(16);
+  doc.text('EMD Electrical Maintenance', margin+70, y+20);
+  doc.setFont('helvetica','normal'); doc.setFontSize(11);
+  doc.text('Engineering Modification Report', margin+70, y+38);
+  y += 58;
+  doc.setDrawColor(217,142,43); doc.setLineWidth(1.5);
+  doc.line(margin, y, pageW-margin, y);
+  y += 20;
+
+  section('Modification ID:', record.modId);
+  section('Modification Date:', formatDateDMY(record.date));
+  section('Modification Title:', record.title);
+  section('Modification Scope:', record.scope);
+  section('Station:', stationLabel);
+  section('Equipment:', equipmentLabel);
+  y += 6;
+
+  section('Reason for Modification:', record.reason);
+  section('Modification Discipline:', modDisciplineDisplay(record));
+  section('Description of Modification Work:', record.description);
+  section('Intended Result Achieved:', record.resultAchieved);
+  section('Modification Executed By:', (record.executedBy||[]).join(', '));
+
+  const prePhotos = MOD_PHOTO_SLOTS.map(slot=>({slot, photo: record.prePhotos&&record.prePhotos[slot.key]})).filter(p=>p.photo && p.photo.fileId);
+  if(prePhotos.length){
+    y = await pdfPhotoSection(doc, margin, pageW, pageH, y, 'Pre-Modification Photographs', prePhotos);
+  }
+  const postPhotos = MOD_PHOTO_SLOTS.map(slot=>({slot, photo: record.postPhotos&&record.postPhotos[slot.key]})).filter(p=>p.photo && p.photo.fileId);
+  if(postPhotos.length){
+    y = await pdfPhotoSection(doc, margin, pageW, pageH, y, 'Post-Modification Photographs', postPhotos);
+  }
+
+  const drawings = record.drawings||[];
+  if(drawings.length){
+    ensureSpace(20);
+    doc.setFont('helvetica','bold'); doc.setFontSize(12);
+    doc.text('Post-Modification Drawing(s)', margin, y);
+    y += 16;
+    doc.setFont('helvetica','normal'); doc.setFontSize(10);
+    drawings.forEach(d=>{ ensureSpace(14); doc.text('\u2022 '+d.title+' ('+(d.originalName||'')+')', margin, y); y += 14; });
+  }
+
+  const totalPages = doc.internal.getNumberOfPages();
+  for(let p=1; p<=totalPages; p++){
+    doc.setPage(p);
+    doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(140,140,140);
+    doc.text('Page '+p+' / '+totalPages, pageW-margin-60, pageH-20);
+    doc.setTextColor(0,0,0);
+  }
+  return doc;
+}
+
+async function openModificationReportModal(record){
+  const fileNameBase = 'Engineering_Modification_'+record.modId;
+
+  openModal(
+    'Engineering Modification Report',
+    '<div id="pm-report-status" class="helper-text">Generating report\u2026</div><div id="pm-report-preview" style="margin-top:10px;"></div>',
+    '<button class="btn btn-outline" id="pm-report-close-btn">Close</button>'
+    + '<button class="btn btn-outline" id="pm-report-regenerate-btn">Regenerate</button>'
+    + '<button class="btn btn-primary" id="pm-report-download-btn" disabled>Download</button>'
+  );
+  document.querySelector('#modal-overlay .modal').style.maxWidth = '820px';
+  document.getElementById('pm-report-close-btn').addEventListener('click', closeModal);
+
+  let currentBlobUrl = null;
+  const render = async ()=>{
+    const statusEl = document.getElementById('pm-report-status');
+    const previewEl = document.getElementById('pm-report-preview');
+    const downloadBtn = document.getElementById('pm-report-download-btn');
+    if(!statusEl || !previewEl) return;
+    statusEl.textContent = 'Generating report\u2026';
+    downloadBtn.disabled = true;
+    try {
+      const doc = await buildModificationReportPdf(record);
+      const blob = doc.output('blob');
+      if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+      currentBlobUrl = URL.createObjectURL(blob);
+      const totalPages = doc.internal.getNumberOfPages();
+      statusEl.textContent = 'Page 1 / '+totalPages;
+      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      downloadBtn.disabled = false;
+      downloadBtn.onclick = ()=>{
+        const a = document.createElement('a');
+        a.href = currentBlobUrl; a.download = fileNameBase+'.pdf';
+        document.body.appendChild(a); a.click(); a.remove();
+      };
+    } catch(e){ statusEl.textContent = 'Could not generate report: '+e.message; }
+  };
+  document.getElementById('pm-report-regenerate-btn').addEventListener('click', render);
+  render();
 }
 
 /* ---- Breakdown history ---- */
