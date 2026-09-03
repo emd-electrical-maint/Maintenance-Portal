@@ -1737,7 +1737,9 @@ async function renderDashboardPage(){
   app.innerHTML =
     '<div class="breadcrumb"><a href="#/">Home</a><span class="sep">/</span><span class="current">Dashboard</span></div>'
     + '<div class="page-header"><div><div class="page-eyebrow">Insights</div><h1>Dashboard</h1>'
-    + '<div class="page-subtitle">Preventive maintenance and breakdown trends, drawn from equipment-level records.</div></div></div>'
+    + '<div class="page-subtitle">Preventive maintenance and breakdown trends, drawn from equipment-level records.</div></div>'
+    + '<button class="btn btn-primary btn-sm" id="open-central-report-btn">Generate Report</button>'
+    + '</div>'
     + '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:20px;">'
     + '<div class="field" style="max-width:160px;"><label>Year</label><select id="dash-filter-year"><option value="">All time</option>'
     + yearOptions.map(y=>'<option value="'+y+'" '+(y===currentYear?'selected':'')+'>'+y+'</option>').join('')
@@ -1751,6 +1753,7 @@ async function renderDashboardPage(){
 
   document.getElementById('dash-filter-year').addEventListener('change', updateDashboard);
   document.getElementById('dash-filter-station').addEventListener('change', updateDashboard);
+  document.getElementById('open-central-report-btn').addEventListener('click', openCentralReportModal);
 
   await updateDashboard();
 }
@@ -1869,6 +1872,388 @@ async function updateDashboard(){
       options:{ maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true, ticks:{precision:0}}} }
     });
   }
+}
+
+/* ============================================================
+   CENTRAL REPORT GENERATION (Dashboard "Generate Report")
+   Phase 1: Dashboard Summary, Preventive Maintenance Records (KPA-style
+   log), Breakdown Records (KPA-style log). More report types to follow.
+   ============================================================ */
+const CENTRAL_REPORT_TYPES = [
+  { value:'dashboard-summary', label:'Dashboard Summary' },
+  { value:'pm-kpa', label:'Preventive Maintenance Records' },
+  { value:'breakdown-kpa', label:'Breakdown Records' }
+];
+
+function pdfCentralReportHeader(doc, margin, pageW, y, reportTitle, metaLines){
+  const textX = margin + 62;
+  try { if(SAIL_LOGO_DATA_URI) doc.addImage(SAIL_LOGO_DATA_URI, 'PNG', margin, y, 50, 50); } catch(e){}
+  doc.setFont('helvetica','bold'); doc.setFontSize(13);
+  doc.text('BHILAI STEEL PLANT', textX, y+14);
+  doc.setFont('helvetica','normal'); doc.setFontSize(9.5);
+  doc.text('ENERGY MANAGEMENT DEPARTMENT', textX, y+28);
+  doc.text('ELECTRICAL MAINTENANCE PORTAL', textX, y+40);
+  y += 58;
+  doc.setDrawColor(217,142,43); doc.setLineWidth(1.5);
+  doc.line(margin, y, pageW-margin, y);
+  y += 18;
+  doc.setFont('helvetica','bold'); doc.setFontSize(13);
+  doc.text(reportTitle, margin, y);
+  y += 16;
+  doc.setFont('helvetica','normal'); doc.setFontSize(9);
+  metaLines.forEach(line=>{ doc.text(line, margin, y); y += 13; });
+  return y + 6;
+}
+
+function pdfCentralReportFooter(doc, margin, pageW, pageH){
+  const totalPages = doc.internal.getNumberOfPages();
+  for(let p=1; p<=totalPages; p++){
+    doc.setPage(p);
+    doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(140,140,140);
+    doc.text('Page '+p+' / '+totalPages, pageW-margin-60, pageH-20);
+    doc.setTextColor(0,0,0);
+  }
+}
+
+function centralReportDateRangeLabel(fromDate, toDate){
+  if(!fromDate && !toDate) return 'All records on file';
+  return (formatDateDMY(fromDate)||'Start')+' to '+(formatDateDMY(toDate)||'Present');
+}
+
+/* ---- 1. Dashboard Summary ---- */
+async function buildDashboardSummaryReportPdf(year, stationId){
+  await ensureJsPDFLoaded();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'pt', format:'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 40;
+  const tableW = pageW - margin*2;
+
+  const station = stationId ? DB.stations.find(s=>s.id===stationId) : null;
+
+  // Mirrors the exact computation used by updateDashboard() so the report always
+  // matches what's on screen for the same Year/Station selection.
+  let breakdowns = DB.breakdownHistory.filter(b=>b.formType==='v2');
+  if(year) breakdowns = breakdowns.filter(b=>(b.breakdownDate||'').slice(0,4)===year);
+  if(stationId){
+    const eqIds = new Set(DB.equipment.filter(e=>e.stationId===stationId).map(e=>e.id));
+    breakdowns = breakdowns.filter(b=>eqIds.has(b.equipmentId));
+  }
+  const resolved = breakdowns.filter(b=>b.restoredDate);
+  const totalHours = resolved.reduce((sum,b)=>{ const h=durationHours(b.breakdownDate,b.breakdownTime,b.restoredDate,b.restoredTime); return sum + (h||0); }, 0);
+  const mttr = resolved.length ? (totalHours/resolved.length) : null;
+  const openCount = breakdowns.filter(b=>!b.restoredDate).length;
+  const repeatAnswered = breakdowns.filter(b=>b.repeatBreakdown==='Yes'||b.repeatBreakdown==='No');
+  const repeatYes = breakdowns.filter(b=>b.repeatBreakdown==='Yes').length;
+  const repeatRate = repeatAnswered.length ? Math.round((repeatYes/repeatAnswered.length)*100) : null;
+
+  const relevantEquipment = stationId ? DB.equipment.filter(e=>e.stationId===stationId) : DB.equipment;
+  let onSchedule = 0, tracked = 0;
+  relevantEquipment.forEach(eq=>{
+    const eqPm = DB.pmRecords.filter(p=>p.equipmentId===eq.id);
+    if(eqPm.length===0) return;
+    tracked++;
+    const lastPm = eqPm.reduce((latest,p)=> (!latest || (p.date||'')>(latest.date||'')) ? p : latest, null);
+    const dueDate = addDaysIso(lastPm.date, PM_DUE_INTERVAL_DAYS);
+    const d = daysUntil(dueDate);
+    if(d===null || d>0) onSchedule++;
+  });
+  const pmCompliance = tracked ? Math.round((onSchedule/tracked)*100) : null;
+
+  const categoryCounts = {};
+  breakdowns.forEach(b=>{ const c=b.category||'Unspecified'; categoryCounts[c]=(categoryCounts[c]||0)+1; });
+
+  const eqCounts = {};
+  breakdowns.forEach(b=>{ eqCounts[b.equipmentId] = (eqCounts[b.equipmentId]||0)+1; });
+  const topEq = Object.entries(eqCounts).sort((a,b)=>b[1]-a[1]).slice(0,5)
+    .map(([eqId,count])=>{ const e=DB.equipment.find(x=>x.id===eqId); return { name: e?e.name:'Unknown', count }; });
+
+  const monthLabels = [], monthCounts = [];
+  const now = new Date();
+  for(let i=11;i>=0;i--){
+    const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+    const key = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+    monthLabels.push(d.toLocaleDateString('en-IN',{month:'short', year:'2-digit'}));
+    const count = DB.breakdownHistory.filter(b=>b.formType==='v2' && (b.breakdownDate||'').slice(0,7)===key
+      && (!stationId || (DB.equipment.find(e=>e.id===b.equipmentId)||{}).stationId===stationId)
+    ).length;
+    monthCounts.push(count);
+  }
+
+  let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'Dashboard Summary Report', [
+    'Year: '+(year||'All time'),
+    'Station: '+(station?station.name:'All Stations'),
+    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+  ]);
+
+  y = pdfSectionTitle(doc, margin, pageW, pageH, y, 'Summary Statistics');
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [ {label:'Metric', key:'metric', width:tableW*0.6}, {label:'Value', key:'value', width:tableW*0.4} ],
+    [
+      { metric:'Open Breakdowns', value:String(openCount) },
+      { metric:'MTTR (Average Repair Time)', value: mttr!==null ? mttr.toFixed(1)+' hrs' : '\u2014' },
+      { metric:'PM Compliance', value: pmCompliance!==null ? pmCompliance+'%' : '\u2014' },
+      { metric:'Repeat Breakdown Rate', value: repeatRate!==null ? repeatRate+'%' : '\u2014' }
+    ]
+  );
+  y += 12;
+
+  y = pdfSectionTitle(doc, margin, pageW, pageH, y, 'Breakdowns by Category');
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [ {label:'Category', key:'category', width:tableW*0.6}, {label:'Count', key:'count', width:tableW*0.4} ],
+    Object.entries(categoryCounts).map(([category,count])=>({category, count:String(count)}))
+  );
+  y += 12;
+
+  y = pdfSectionTitle(doc, margin, pageW, pageH, y, 'Top 5 Equipment by Breakdown Count');
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [ {label:'Equipment', key:'equipment', width:tableW*0.7}, {label:'Breakdowns', key:'count', width:tableW*0.3} ],
+    topEq.map(x=>({equipment:x.name, count:String(x.count)}))
+  );
+  y += 12;
+
+  y = pdfSectionTitle(doc, margin, pageW, pageH, y, 'Breakdown Trend (Last 12 Months)');
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [ {label:'Month', key:'month', width:tableW*0.6}, {label:'Breakdowns', key:'count', width:tableW*0.4} ],
+    monthLabels.map((m,i)=>({month:m, count:String(monthCounts[i])}))
+  );
+
+  pdfCentralReportFooter(doc, margin, pageW, pageH);
+  return doc;
+}
+
+/* ---- 2. Preventive Maintenance Records (KPA-style log) ---- */
+async function buildPmKpaReportPdf(stationId, fromDate, toDate){
+  await ensureJsPDFLoaded();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'pt', format:'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 40;
+  const tableW = pageW - margin*2;
+
+  const station = stationId ? DB.stations.find(s=>s.id===stationId) : null;
+  let records = [...DB.pmRecords];
+  if(stationId){
+    const eqIds = new Set(DB.equipment.filter(e=>e.stationId===stationId).map(e=>e.id));
+    records = records.filter(r=>eqIds.has(r.equipmentId));
+  }
+  if(fromDate) records = records.filter(r=>(r.date||'')>=fromDate);
+  if(toDate) records = records.filter(r=>(r.date||'')<=toDate);
+  records.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+
+  const rows = records.map(r=>{
+    const eq = DB.equipment.find(e=>e.id===r.equipmentId);
+    const st = eq ? DB.stations.find(s=>s.id===eq.stationId) : null;
+    const notOkItems = (r.checklist||[]).filter(c=>c.status==='NOTOK').map(c=>c.item);
+    return {
+      date: formatDateDMY(r.date),
+      station: st ? st.name : '\u2014',
+      equipment: eq ? eq.name : '\u2014',
+      team: (r.team||[]).join(', ') || '\u2014',
+      notOk: notOkItems.length ? notOkItems.join(', ') : 'All OK',
+      remarks: r.finalRemarks || '\u2014'
+    };
+  });
+
+  let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'Preventive Maintenance Records Report', [
+    'Period: '+centralReportDateRangeLabel(fromDate, toDate),
+    'Station: '+(station?station.name:'All Stations'),
+    'Total Records: '+records.length,
+    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+  ]);
+
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [
+      {label:'Date', key:'date', width:tableW*0.09},
+      {label:'Station', key:'station', width:tableW*0.16},
+      {label:'Equipment', key:'equipment', width:tableW*0.18},
+      {label:'Team', key:'team', width:tableW*0.15},
+      {label:'Not OK Observations', key:'notOk', width:tableW*0.22},
+      {label:'Final Remarks', key:'remarks', width:tableW*0.20}
+    ],
+    rows
+  );
+
+  pdfCentralReportFooter(doc, margin, pageW, pageH);
+  return doc;
+}
+
+/* ---- 3. Breakdown Records (KPA-style log) ---- */
+async function buildBreakdownKpaReportPdf(stationId, fromDate, toDate){
+  await ensureJsPDFLoaded();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'pt', format:'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 40;
+  const tableW = pageW - margin*2;
+
+  const station = stationId ? DB.stations.find(s=>s.id===stationId) : null;
+  let records = [...DB.breakdownHistory];
+  if(stationId){
+    const eqIds = new Set(DB.equipment.filter(e=>e.stationId===stationId).map(e=>e.id));
+    records = records.filter(r=>eqIds.has(r.equipmentId));
+  }
+  const recDate = r => r.formType==='v2' ? (r.breakdownDate||'') : (r.date||'');
+  if(fromDate) records = records.filter(r=>recDate(r)>=fromDate);
+  if(toDate) records = records.filter(r=>recDate(r)<=toDate);
+  records.sort((a,b)=>recDate(a).localeCompare(recDate(b)));
+
+  const rows = records.map(r=>{
+    const eq = DB.equipment.find(e=>e.id===r.equipmentId);
+    const st = eq ? DB.stations.find(s=>s.id===eq.stationId) : null;
+    let downtime, restoration, date;
+    if(r.formType==='v2'){
+      date = formatDateDMY(r.breakdownDate);
+      downtime = formatDurationDHM(r.breakdownDate, r.breakdownTime, r.restoredDate, r.restoredTime) || '\u2014';
+      restoration = r.restoredDate ? ('Restored \u2014 '+formatDateDMY(r.restoredDate)) : 'Open';
+    } else {
+      date = formatDateDMY(r.date);
+      downtime = r.downtimeHours ? (r.downtimeHours+' hrs') : '\u2014';
+      restoration = r.restoredOn ? ('Restored \u2014 '+formatDateDMY(r.restoredOn)) : 'Open';
+    }
+    return {
+      date, station: st ? st.name : '\u2014', equipment: eq ? eq.name : '\u2014',
+      downtime, description: r.description || '\u2014', restoration
+    };
+  });
+
+  let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'Breakdown Records Report', [
+    'Period: '+centralReportDateRangeLabel(fromDate, toDate),
+    'Station: '+(station?station.name:'All Stations'),
+    'Total Records: '+records.length,
+    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+  ]);
+
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [
+      {label:'Date', key:'date', width:tableW*0.09},
+      {label:'Station', key:'station', width:tableW*0.16},
+      {label:'Equipment', key:'equipment', width:tableW*0.18},
+      {label:'Downtime', key:'downtime', width:tableW*0.11},
+      {label:'Description', key:'description', width:tableW*0.28},
+      {label:'Restoration Status', key:'restoration', width:tableW*0.18}
+    ],
+    rows
+  );
+
+  pdfCentralReportFooter(doc, margin, pageW, pageH);
+  return doc;
+}
+
+/* ---- Config + preview modal ---- */
+function centralReportDynamicFieldsHtml(type){
+  const stationOptionsHtml = '<option value="">All Stations</option>' + [...DB.stations].sort((a,b)=>(a.name||'').localeCompare(b.name||'')).map(s=>'<option value="'+s.id+'">'+escapeHtml(s.name)+'</option>').join('');
+  if(type==='dashboard-summary'){
+    const years = [...new Set(DB.breakdownHistory.filter(b=>b.formType==='v2').map(b=>(b.breakdownDate||'').slice(0,4)).filter(Boolean))].sort((a,b)=>b.localeCompare(a));
+    return '<div class="field-row"><div class="field"><label>Year</label><select id="crf-year"><option value="">All time</option>'+years.map(y=>'<option value="'+y+'">'+y+'</option>').join('')+'</select></div>'
+      + '<div class="field"><label>Station</label><select id="crf-station">'+stationOptionsHtml+'</select></div></div>';
+  }
+  if(type==='pm-kpa' || type==='breakdown-kpa'){
+    return '<div class="field"><label>Station</label><select id="crf-station">'+stationOptionsHtml+'</select></div>'
+      + '<div class="field-row"><div class="field"><label>From Date</label><input type="date" id="crf-from"></div>'
+      + '<div class="field"><label>To Date</label><input type="date" id="crf-to"></div></div>'
+      + '<div class="helper-text">Leave the dates blank to include every record on file.</div>';
+  }
+  return '';
+}
+
+function openCentralReportModal(){
+  openModal(
+    'Generate Report',
+    '<div id="modal-form-error"></div>'
+    + '<div class="field"><label>Report Type</label><select id="crf-type"><option value="" disabled selected>Select Report \u25be</option>'
+    + CENTRAL_REPORT_TYPES.map(t=>'<option value="'+t.value+'">'+t.label+'</option>').join('')
+    + '</select></div>'
+    + '<div id="crf-dynamic-fields"></div>',
+    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="crf-generate-btn" disabled>Generate Report</button>'
+  );
+
+  const typeSelect = document.getElementById('crf-type');
+  const dynamicFields = document.getElementById('crf-dynamic-fields');
+  const generateBtn = document.getElementById('crf-generate-btn');
+  const errBox = document.getElementById('modal-form-error');
+
+  const validate = ()=>{
+    errBox.innerHTML = '';
+    const type = typeSelect.value;
+    if(!type){ generateBtn.disabled = true; return; }
+    const fromEl = document.getElementById('crf-from');
+    const toEl = document.getElementById('crf-to');
+    if(fromEl && toEl && fromEl.value && toEl.value && fromEl.value > toEl.value){
+      generateBtn.disabled = true;
+      errBox.innerHTML = '<div class="form-error">From Date must not be later than To Date.</div>';
+      return;
+    }
+    generateBtn.disabled = false;
+  };
+
+  typeSelect.addEventListener('change', ()=>{
+    dynamicFields.innerHTML = centralReportDynamicFieldsHtml(typeSelect.value);
+    const fromEl = document.getElementById('crf-from');
+    const toEl = document.getElementById('crf-to');
+    if(fromEl) fromEl.addEventListener('change', validate);
+    if(toEl) toEl.addEventListener('change', validate);
+    validate();
+  });
+
+  document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
+  generateBtn.addEventListener('click', async ()=>{
+    const type = typeSelect.value;
+    const stationId = document.getElementById('crf-station') ? document.getElementById('crf-station').value : '';
+    const year = document.getElementById('crf-year') ? document.getElementById('crf-year').value : '';
+    const fromDate = document.getElementById('crf-from') ? document.getElementById('crf-from').value : '';
+    const toDate = document.getElementById('crf-to') ? document.getElementById('crf-to').value : '';
+    openCentralReportPreviewModal(type, { stationId, year, fromDate, toDate });
+  });
+}
+
+async function openCentralReportPreviewModal(type, opts){
+  const typeInfo = CENTRAL_REPORT_TYPES.find(t=>t.value===type);
+  const fileNameBase = 'EMD_'+(typeInfo?typeInfo.label.replace(/[^a-z0-9]+/gi,'_'):'Report')+'_'+new Date().toISOString().slice(0,10);
+
+  openModal(
+    typeInfo ? typeInfo.label+' Report' : 'Report',
+    '<div id="pm-report-status" class="helper-text">Generating report\u2026</div><div id="pm-report-preview" style="margin-top:10px;"></div>',
+    '<button class="btn btn-outline" id="pm-report-close-btn">Close</button>'
+    + '<button class="btn btn-outline" id="pm-report-regenerate-btn">Regenerate</button>'
+    + '<button class="btn btn-primary" id="pm-report-download-btn" disabled>Download</button>'
+  );
+  document.querySelector('#modal-overlay .modal').style.maxWidth = '820px';
+  document.getElementById('pm-report-close-btn').addEventListener('click', closeModal);
+
+  let currentBlobUrl = null;
+  const render = async ()=>{
+    const statusEl = document.getElementById('pm-report-status');
+    const previewEl = document.getElementById('pm-report-preview');
+    const downloadBtn = document.getElementById('pm-report-download-btn');
+    if(!statusEl || !previewEl) return;
+    statusEl.textContent = 'Generating report\u2026';
+    downloadBtn.disabled = true;
+    try {
+      let doc;
+      if(type==='dashboard-summary') doc = await buildDashboardSummaryReportPdf(opts.year, opts.stationId);
+      else if(type==='pm-kpa') doc = await buildPmKpaReportPdf(opts.stationId, opts.fromDate, opts.toDate);
+      else if(type==='breakdown-kpa') doc = await buildBreakdownKpaReportPdf(opts.stationId, opts.fromDate, opts.toDate);
+      else throw new Error('Unknown report type.');
+      const blob = doc.output('blob');
+      if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+      currentBlobUrl = URL.createObjectURL(blob);
+      const totalPages = doc.internal.getNumberOfPages();
+      statusEl.textContent = 'Page 1 / '+totalPages;
+      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      downloadBtn.disabled = false;
+      downloadBtn.onclick = ()=>{
+        const a = document.createElement('a');
+        a.href = currentBlobUrl; a.download = fileNameBase+'.pdf';
+        document.body.appendChild(a); a.click(); a.remove();
+      };
+    } catch(e){ statusEl.textContent = 'Could not generate report: '+e.message; }
+  };
+  document.getElementById('pm-report-regenerate-btn').addEventListener('click', render);
+  render();
 }
 
 function openBannerUploadModal(){
@@ -6599,6 +6984,54 @@ function pdfField(doc, x, y, maxWidth, label, value){
   const lines = doc.splitTextToSize(value||'\u2014', maxWidth);
   doc.text(lines, x, y);
   return y + 12*lines.length + 8;
+}
+
+/* Generic zebra-striped table for report PDFs. columns: [{label, key, width}]
+   with widths (pt) summing to pageW-2*margin. rows: array of plain objects keyed
+   by column.key (values pre-formatted strings). Wraps cell text, paginates with
+   a repeated header row, and shades every other row. Returns the new y position. */
+function pdfZebraTable(doc, margin, pageW, pageH, startY, columns, rows){
+  let y = startY;
+  const cellPad = 4;
+  const lineHeight = 10;
+  const drawHeader = ()=>{
+    doc.setFillColor(22,50,74);
+    doc.rect(margin, y, pageW-2*margin, 18, 'F');
+    doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(255,255,255);
+    let cx = margin;
+    columns.forEach(col=>{ doc.text(col.label, cx+cellPad, y+12); cx += col.width; });
+    doc.setTextColor(0,0,0);
+    y += 18;
+  };
+  drawHeader();
+  doc.setFont('helvetica','normal'); doc.setFontSize(8.5);
+  if(rows.length===0){
+    doc.setFillColor(250,250,248); doc.rect(margin, y, pageW-2*margin, 22, 'F');
+    doc.setFont('helvetica','italic'); doc.setTextColor(120,120,120);
+    doc.text('No records found for the selected criteria.', margin+cellPad, y+14);
+    doc.setTextColor(0,0,0);
+    y += 22;
+  }
+  rows.forEach((row,idx)=>{
+    const wrapped = columns.map(col=>doc.splitTextToSize(String(row[col.key]||'\u2014'), col.width-2*cellPad));
+    const maxLines = Math.max.apply(null, wrapped.map(w=>w.length).concat([1]));
+    const rowHeight = maxLines*lineHeight + 6;
+    if(y + rowHeight > pageH - margin){ doc.addPage(); y = margin; drawHeader(); doc.setFont('helvetica','normal'); doc.setFontSize(8.5); }
+    if(idx%2===1){ doc.setFillColor(247,247,244); doc.rect(margin, y, pageW-2*margin, rowHeight, 'F'); }
+    let cx = margin;
+    columns.forEach((col,ci)=>{ doc.text(wrapped[ci], cx+cellPad, y+9); cx += col.width; });
+    y += rowHeight;
+  });
+  doc.setDrawColor(200,200,200); doc.setLineWidth(0.5);
+  doc.line(margin, y, pageW-margin, y);
+  return y + 4;
+}
+
+function pdfSectionTitle(doc, margin, pageW, pageH, y, title){
+  if(y + 26 > pageH - margin){ doc.addPage(); y = margin; }
+  doc.setFont('helvetica','bold'); doc.setFontSize(12);
+  doc.text(title, margin, y);
+  return y + 16;
 }
 
 /* Shared photo section for all reports: a fixed-size box per photo (contain-fit,
