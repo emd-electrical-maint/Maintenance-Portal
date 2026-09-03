@@ -2147,6 +2147,70 @@ async function buildBreakdownKpaReportPdf(stationId, fromDate, toDate){
 }
 
 /* ---- 4. Vibration Records (KPA-style log, one row per bearing reading) ---- */
+/* Draws one grouped vibration record: a subtle equipment/date/mode header,
+   the B1-B4 zebra-striped readings table, and remarks once underneath —
+   used by buildVibrationKpaReportPdf() so equipment-level fields are never
+   repeated per bearing row. */
+function pdfVibrationRecordBlock(doc, margin, pageW, pageH, y, rec){
+  const tableW = pageW - margin*2;
+  const remarksBodyLines = doc.splitTextToSize(rec.remarks || '\u2014', tableW - 50);
+  const estHeaderHeight = 32;
+  const estTableHeight = 18 + VIB_BEARINGS.length*16;
+  const estRemarksHeight = Math.max(14, remarksBodyLines.length*11 + 6);
+  const estDividerGap = 20;
+  const totalEst = estHeaderHeight + 6 + estTableHeight + 4 + estRemarksHeight + estDividerGap;
+  if(y + totalEst > pageH - margin){ doc.addPage(); y = margin; }
+
+  // Equipment header: subtle steel-blue band, not a strong color.
+  doc.setFillColor(230,236,242);
+  doc.rect(margin, y, tableW, estHeaderHeight, 'F');
+  doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(22,50,74);
+  doc.text(rec.equipmentName, margin+8, y+14);
+  doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90,100,110);
+  doc.text(rec.stationName+'  |  '+rec.dateLabel+'  |  '+rec.modeLabel, margin+8, y+26);
+  doc.setTextColor(0,0,0);
+  y += estHeaderHeight + 6;
+
+  // B1-B4 readings: reuses the same zebra-table helper as the rest of the
+  // report, so B1/B3 are white and B2/B4 are the same very-light grey used
+  // everywhere else, with the same navy header band.
+  const rows = VIB_BEARINGS.map(b=>{
+    const rd = (rec.readings && rec.readings[b]) || {};
+    return {
+      bearing: b,
+      h: (rd.H!==undefined && rd.H!=='') ? String(rd.H) : '\u2014',
+      v: (rd.V!==undefined && rd.V!=='') ? String(rd.V) : '\u2014',
+      a: (rd.A!==undefined && rd.A!=='') ? String(rd.A) : '\u2014'
+    };
+  });
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [
+      {label:'Bearing', key:'bearing', width:tableW*0.15},
+      {label:'H (mm/s)', key:'h', width:tableW*0.2833},
+      {label:'V (mm/s)', key:'v', width:tableW*0.2833},
+      {label:'A (mm/s)', key:'a', width:tableW*0.2834}
+    ],
+    rows
+  );
+  y += 4;
+
+  // Remarks: shown once per record, never per bearing.
+  if(y + estRemarksHeight > pageH - margin){ doc.addPage(); y = margin; }
+  doc.setFont('helvetica','bold'); doc.setFontSize(9);
+  doc.text('Remarks:', margin, y+9);
+  doc.setFont('helvetica','normal');
+  doc.text(remarksBodyLines, margin+50, y+9);
+  y += estRemarksHeight;
+
+  // Thin light-steel divider before the next equipment group.
+  y += 8;
+  doc.setDrawColor(196,208,220); doc.setLineWidth(0.75);
+  doc.line(margin, y, pageW-margin, y);
+  y += 14;
+
+  return y;
+}
+
 async function buildVibrationKpaReportPdf(stationId, fromDate, toDate){
   await ensureJsPDFLoaded();
   const { jsPDF } = window.jspdf;
@@ -2154,7 +2218,6 @@ async function buildVibrationKpaReportPdf(stationId, fromDate, toDate){
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const margin = 40;
-  const tableW = pageW - margin*2;
 
   const station = stationId ? DB.stations.find(s=>s.id===stationId) : null;
   let records = [...DB.vibrationRecords];
@@ -2166,27 +2229,6 @@ async function buildVibrationKpaReportPdf(stationId, fromDate, toDate){
   if(toDate) records = records.filter(r=>(r.date||'')<=toDate);
   records.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
 
-  const rows = [];
-  records.forEach(r=>{
-    const eq = DB.equipment.find(e=>e.id===r.equipmentId);
-    const st = eq ? DB.stations.find(s=>s.id===eq.stationId) : null;
-    const dateLabel = formatDateDMY(r.date);
-    const stationLabel = st ? st.name : '\u2014';
-    const equipmentLabel = eq ? eq.name : '\u2014';
-    const modeLabel = r.modeOfOperation || '\u2014';
-    const remarksLabel = r.remarks || '\u2014';
-    VIB_BEARINGS.forEach(b=>{
-      const reading = (r.readings && r.readings[b]) || {};
-      rows.push({
-        date: dateLabel, station: stationLabel, equipment: equipmentLabel, mode: modeLabel, bearing: b,
-        h: (reading.H!==undefined && reading.H!=='') ? String(reading.H) : '\u2014',
-        v: (reading.V!==undefined && reading.V!=='') ? String(reading.V) : '\u2014',
-        a: (reading.A!==undefined && reading.A!=='') ? String(reading.A) : '\u2014',
-        remarks: remarksLabel
-      });
-    });
-  });
-
   let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'Vibration Records Report', [
     'Period: '+centralReportDateRangeLabel(fromDate, toDate),
     'Station: '+(station?station.name:'All Stations'),
@@ -2194,20 +2236,24 @@ async function buildVibrationKpaReportPdf(stationId, fromDate, toDate){
     'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
   ]);
 
-  y = pdfZebraTable(doc, margin, pageW, pageH, y,
-    [
-      {label:'Date', key:'date', width:tableW*0.08},
-      {label:'Station', key:'station', width:tableW*0.13},
-      {label:'Equipment', key:'equipment', width:tableW*0.15},
-      {label:'Mode', key:'mode', width:tableW*0.10},
-      {label:'Bearing', key:'bearing', width:tableW*0.06},
-      {label:'H (mm/s)', key:'h', width:tableW*0.08},
-      {label:'V (mm/s)', key:'v', width:tableW*0.08},
-      {label:'A (mm/s)', key:'a', width:tableW*0.08},
-      {label:'Remarks', key:'remarks', width:tableW*0.24}
-    ],
-    rows
-  );
+  if(records.length===0){
+    doc.setFont('helvetica','italic'); doc.setFontSize(9.5); doc.setTextColor(120,120,120);
+    doc.text('No records found for the selected criteria.', margin, y+10);
+    doc.setTextColor(0,0,0);
+  } else {
+    records.forEach(r=>{
+      const eq = DB.equipment.find(e=>e.id===r.equipmentId);
+      const st = eq ? DB.stations.find(s=>s.id===eq.stationId) : null;
+      y = pdfVibrationRecordBlock(doc, margin, pageW, pageH, y, {
+        equipmentName: eq ? eq.name : 'Unknown Equipment',
+        stationName: st ? st.name : '\u2014',
+        dateLabel: formatDateDMY(r.date),
+        modeLabel: r.modeOfOperation || '\u2014',
+        readings: r.readings,
+        remarks: r.remarks
+      });
+    });
+  }
 
   pdfCentralReportFooter(doc, margin, pageW, pageH);
   return doc;
