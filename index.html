@@ -1882,7 +1882,10 @@ async function updateDashboard(){
 const CENTRAL_REPORT_TYPES = [
   { value:'dashboard-summary', label:'Dashboard Summary' },
   { value:'pm-kpa', label:'Preventive Maintenance Records' },
-  { value:'breakdown-kpa', label:'Breakdown Records' }
+  { value:'breakdown-kpa', label:'Breakdown Records' },
+  { value:'vibration-kpa', label:'Vibration Records' },
+  { value:'ups-tech', label:'UPS Technical Data' },
+  { value:'glove-status', label:'PPE / Hand Glove Testing Records' }
 ];
 
 function pdfCentralReportHeader(doc, margin, pageW, y, reportTitle, metaLines){
@@ -2143,6 +2146,177 @@ async function buildBreakdownKpaReportPdf(stationId, fromDate, toDate){
   return doc;
 }
 
+/* ---- 4. Vibration Records (KPA-style log, one row per bearing reading) ---- */
+async function buildVibrationKpaReportPdf(stationId, fromDate, toDate){
+  await ensureJsPDFLoaded();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'pt', format:'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 40;
+  const tableW = pageW - margin*2;
+
+  const station = stationId ? DB.stations.find(s=>s.id===stationId) : null;
+  let records = [...DB.vibrationRecords];
+  if(stationId){
+    const eqIds = new Set(DB.equipment.filter(e=>e.stationId===stationId).map(e=>e.id));
+    records = records.filter(r=>eqIds.has(r.equipmentId));
+  }
+  if(fromDate) records = records.filter(r=>(r.date||'')>=fromDate);
+  if(toDate) records = records.filter(r=>(r.date||'')<=toDate);
+  records.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+
+  const rows = [];
+  records.forEach(r=>{
+    const eq = DB.equipment.find(e=>e.id===r.equipmentId);
+    const st = eq ? DB.stations.find(s=>s.id===eq.stationId) : null;
+    const dateLabel = formatDateDMY(r.date);
+    const stationLabel = st ? st.name : '\u2014';
+    const equipmentLabel = eq ? eq.name : '\u2014';
+    const modeLabel = r.modeOfOperation || '\u2014';
+    const remarksLabel = r.remarks || '\u2014';
+    VIB_BEARINGS.forEach(b=>{
+      const reading = (r.readings && r.readings[b]) || {};
+      rows.push({
+        date: dateLabel, station: stationLabel, equipment: equipmentLabel, mode: modeLabel, bearing: b,
+        h: (reading.H!==undefined && reading.H!=='') ? String(reading.H) : '\u2014',
+        v: (reading.V!==undefined && reading.V!=='') ? String(reading.V) : '\u2014',
+        a: (reading.A!==undefined && reading.A!=='') ? String(reading.A) : '\u2014',
+        remarks: remarksLabel
+      });
+    });
+  });
+
+  let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'Vibration Records Report', [
+    'Period: '+centralReportDateRangeLabel(fromDate, toDate),
+    'Station: '+(station?station.name:'All Stations'),
+    'Total Records: '+records.length,
+    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+  ]);
+
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [
+      {label:'Date', key:'date', width:tableW*0.08},
+      {label:'Station', key:'station', width:tableW*0.13},
+      {label:'Equipment', key:'equipment', width:tableW*0.15},
+      {label:'Mode', key:'mode', width:tableW*0.10},
+      {label:'Bearing', key:'bearing', width:tableW*0.06},
+      {label:'H (mm/s)', key:'h', width:tableW*0.08},
+      {label:'V (mm/s)', key:'v', width:tableW*0.08},
+      {label:'A (mm/s)', key:'a', width:tableW*0.08},
+      {label:'Remarks', key:'remarks', width:tableW*0.24}
+    ],
+    rows
+  );
+
+  pdfCentralReportFooter(doc, margin, pageW, pageH);
+  return doc;
+}
+
+/* ---- 5. UPS Technical Data (equipment spec snapshot, no date range) ---- */
+async function buildUpsTechReportPdf(stationId){
+  await ensureJsPDFLoaded();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'pt', format:'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 40;
+  const tableW = pageW - margin*2;
+
+  const station = stationId ? DB.stations.find(s=>s.id===stationId) : null;
+  let installs = [...DB.stationUPS];
+  if(stationId) installs = installs.filter(u=>u.stationId===stationId);
+  installs.sort((a,b)=>{
+    const sa = DB.stations.find(s=>s.id===a.stationId), sb = DB.stations.find(s=>s.id===b.stationId);
+    return (sa?sa.name:'').localeCompare(sb?sb.name:'');
+  });
+
+  const rows = installs.map(u=>{
+    const st = DB.stations.find(s=>s.id===u.stationId);
+    return {
+      station: st ? st.name : '\u2014',
+      make: u.make || '\u2014',
+      rating: u.rating || '\u2014',
+      batteryAh: u.batteryAhCapacity || '\u2014',
+      noOfBatteries: u.noOfBatteries || '\u2014',
+      lastReplacement: u.lastBatteryReplacementDate ? formatDateDMY(u.lastBatteryReplacementDate) : '\u2014'
+    };
+  });
+
+  let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'UPS Technical Data Report', [
+    'Station: '+(station?station.name:'All Stations'),
+    'Total UPS Installations: '+installs.length,
+    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+  ]);
+
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [
+      {label:'Station', key:'station', width:tableW*0.18},
+      {label:'UPS Make', key:'make', width:tableW*0.18},
+      {label:'Rating', key:'rating', width:tableW*0.14},
+      {label:'Battery AH Capacity', key:'batteryAh', width:tableW*0.16},
+      {label:'No. of Batteries', key:'noOfBatteries', width:tableW*0.14},
+      {label:'Last Battery Replacement Date', key:'lastReplacement', width:tableW*0.20}
+    ],
+    rows
+  );
+
+  pdfCentralReportFooter(doc, margin, pageW, pageH);
+  return doc;
+}
+
+/* ---- 6. PPE / Hand Glove Testing Records (current status snapshot, no date range) ---- */
+async function buildGloveStatusReportPdf(stationId){
+  await ensureJsPDFLoaded();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'pt', format:'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 40;
+  const tableW = pageW - margin*2;
+
+  const station = stationId ? DB.stations.find(s=>s.id===stationId) : null;
+  let gloves = [...DB.handGloves];
+  if(stationId) gloves = gloves.filter(g=>g.stationId===stationId);
+  gloves.sort((a,b)=>{
+    const sa = DB.stations.find(s=>s.id===a.stationId), sb = DB.stations.find(s=>s.id===b.stationId);
+    return (sa?sa.name:'').localeCompare(sb?sb.name:'') || (a.gloveNumber||'').localeCompare(b.gloveNumber||'');
+  });
+
+  const rows = gloves.map(g=>{
+    const st = DB.stations.find(s=>s.id===g.stationId);
+    const tests = DB.handGloveTests.filter(t=>t.gloveId===g.id).sort((a,b)=>(b.testingDate||'').localeCompare(a.testingDate||''));
+    const latest = tests[0];
+    return {
+      gloveNo: g.gloveNumber || '\u2014',
+      station: st ? st.name : '\u2014',
+      make: g.make || '\u2014',
+      testingDate: latest && latest.testingDate ? formatDateDMY(latest.testingDate) : '\u2014',
+      dueDate: latest && latest.dueDate ? formatDateDMY(latest.dueDate) : '\u2014'
+    };
+  });
+
+  let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'PPE / Hand Glove Testing Report', [
+    'Station: '+(station?station.name:'All Stations'),
+    'Total Hand Gloves: '+gloves.length,
+    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+  ]);
+
+  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+    [
+      {label:'Glove No.', key:'gloveNo', width:tableW*0.15},
+      {label:'Station', key:'station', width:tableW*0.22},
+      {label:'Make', key:'make', width:tableW*0.21},
+      {label:'Latest Testing Date', key:'testingDate', width:tableW*0.21},
+      {label:'Due Date', key:'dueDate', width:tableW*0.21}
+    ],
+    rows
+  );
+
+  pdfCentralReportFooter(doc, margin, pageW, pageH);
+  return doc;
+}
+
 /* ---- Config + preview modal ---- */
 function centralReportDynamicFieldsHtml(type){
   const stationOptionsHtml = '<option value="">All Stations</option>' + [...DB.stations].sort((a,b)=>(a.name||'').localeCompare(b.name||'')).map(s=>'<option value="'+s.id+'">'+escapeHtml(s.name)+'</option>').join('');
@@ -2151,11 +2325,15 @@ function centralReportDynamicFieldsHtml(type){
     return '<div class="field-row"><div class="field"><label>Year</label><select id="crf-year"><option value="">All time</option>'+years.map(y=>'<option value="'+y+'">'+y+'</option>').join('')+'</select></div>'
       + '<div class="field"><label>Station</label><select id="crf-station">'+stationOptionsHtml+'</select></div></div>';
   }
-  if(type==='pm-kpa' || type==='breakdown-kpa'){
+  if(type==='pm-kpa' || type==='breakdown-kpa' || type==='vibration-kpa'){
     return '<div class="field"><label>Station</label><select id="crf-station">'+stationOptionsHtml+'</select></div>'
       + '<div class="field-row"><div class="field"><label>From Date</label><input type="date" id="crf-from"></div>'
       + '<div class="field"><label>To Date</label><input type="date" id="crf-to"></div></div>'
       + '<div class="helper-text">Leave the dates blank to include every record on file.</div>';
+  }
+  if(type==='ups-tech' || type==='glove-status'){
+    return '<div class="field"><label>Station</label><select id="crf-station">'+stationOptionsHtml+'</select></div>'
+      + '<div class="helper-text">This is a current-status snapshot, so no date range is needed.</div>';
   }
   return '';
 }
@@ -2168,7 +2346,7 @@ function openCentralReportModal(){
     + CENTRAL_REPORT_TYPES.map(t=>'<option value="'+t.value+'">'+t.label+'</option>').join('')
     + '</select></div>'
     + '<div id="crf-dynamic-fields"></div>',
-    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="crf-generate-btn" disabled>Generate Report</button>'
+    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="crf-generate-btn" disabled>View Report</button>'
   );
 
   const typeSelect = document.getElementById('crf-type');
@@ -2221,7 +2399,8 @@ async function openCentralReportPreviewModal(type, opts){
     + '<button class="btn btn-outline" id="pm-report-regenerate-btn">Regenerate</button>'
     + '<button class="btn btn-primary" id="pm-report-download-btn" disabled>Download</button>'
   );
-  document.querySelector('#modal-overlay .modal').style.maxWidth = '820px';
+  document.querySelector('#modal-overlay .modal').style.maxWidth = '92vw';
+  document.querySelector('#modal-overlay .modal-body').style.maxHeight = '82vh';
   document.getElementById('pm-report-close-btn').addEventListener('click', closeModal);
 
   let currentBlobUrl = null;
@@ -2237,13 +2416,16 @@ async function openCentralReportPreviewModal(type, opts){
       if(type==='dashboard-summary') doc = await buildDashboardSummaryReportPdf(opts.year, opts.stationId);
       else if(type==='pm-kpa') doc = await buildPmKpaReportPdf(opts.stationId, opts.fromDate, opts.toDate);
       else if(type==='breakdown-kpa') doc = await buildBreakdownKpaReportPdf(opts.stationId, opts.fromDate, opts.toDate);
+      else if(type==='vibration-kpa') doc = await buildVibrationKpaReportPdf(opts.stationId, opts.fromDate, opts.toDate);
+      else if(type==='ups-tech') doc = await buildUpsTechReportPdf(opts.stationId);
+      else if(type==='glove-status') doc = await buildGloveStatusReportPdf(opts.stationId);
       else throw new Error('Unknown report type.');
       const blob = doc.output('blob');
       if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
       currentBlobUrl = URL.createObjectURL(blob);
       const totalPages = doc.internal.getNumberOfPages();
       statusEl.textContent = 'Page 1 / '+totalPages;
-      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:74vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
       downloadBtn.disabled = false;
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
