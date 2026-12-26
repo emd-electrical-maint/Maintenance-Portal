@@ -388,11 +388,11 @@ let tokenClient = null;
 const AUTH_STORAGE_KEY = 'emdPortalAuth';
 
 function saveAuthToStorage(){
-  try { sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ accessToken, currentUserEmail, tokenExpiresAt })); } catch(e){}
+  try { localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ accessToken, currentUserEmail, tokenExpiresAt })); } catch(e){}
 }
 function loadAuthFromStorage(){
   try {
-    const raw = sessionStorage.getItem(AUTH_STORAGE_KEY);
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
     if(!raw) return;
     const saved = JSON.parse(raw);
     if(saved && saved.accessToken && saved.tokenExpiresAt && saved.tokenExpiresAt > Date.now()){
@@ -403,7 +403,7 @@ function loadAuthFromStorage(){
   } catch(e){}
 }
 function clearAuthStorage(){
-  try { sessionStorage.removeItem(AUTH_STORAGE_KEY); } catch(e){}
+  try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch(e){}
 }
 
 let guestModeChosen = false;
@@ -861,7 +861,7 @@ function initAuth(){
           accessToken = null; currentUserEmail = null; tokenExpiresAt = 0;
           clearAuthStorage();
         } else {
-          toast('Signed in as '+currentUserEmail, 'success');
+          localStorage.setItem('emdPortalHint', currentUserEmail); toast('Signed in as '+currentUserEmail, 'success');
           saveAuthToStorage();
         }
       } catch(e){ console.warn(e); }
@@ -892,11 +892,11 @@ function isOperator(){
 
 function login(){
   if(!tokenClient){ toast('Still loading Google sign-in, try again in a second.', 'error'); return; }
-  tokenClient.requestAccessToken({ prompt: currentUserEmail ? '' : 'consent' });
+  tokenClient.requestAccessToken({ prompt: '', login_hint: localStorage.getItem('emdPortalHint') || '' });
 }
 
 async function logout(){
-  if(accessToken){ google.accounts.oauth2.revoke(accessToken, ()=>{}); }
+  localStorage.removeItem('emdPortalHint');
   accessToken = null; currentUserEmail = null; tokenExpiresAt = 0;
   clearAuthStorage();
   guestModeChosen = false;
