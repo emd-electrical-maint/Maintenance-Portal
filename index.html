@@ -7604,7 +7604,7 @@ function renderAdminSettingsPage(){
     + '<div class="page-header"><div><div class="page-eyebrow">Admin</div><h1>Admin Settings</h1>'
     + '<div class="page-subtitle">Manage who can sign in, and the sign-in/guest gate screen banner.</div></div></div>'
     + '<div class="safety-banner" style="border-left-color:#3d6fa8;"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="16" r="1" fill="currentColor"/></svg>'
-    + '<span>Adding someone here only grants them access <strong>inside this app</strong>. They also need to be added as a <strong>Test user</strong> in Google Cloud Console (OAuth consent screen) before they can sign in at all &mdash; that step is separate and still has to be done manually.</span></div>'
+    + '<span>Adding someone here only grants them access <strong>inside this app</strong>.</span></div>'
     + '<div class="page-header" style="margin-bottom:14px;"><div><h1 style="font-size:19px;">Access Management</h1></div></div>'
     + '<div class="spec-sheet" style="margin-bottom:24px;"><div class="spec-sheet-header"><span>Permanent Admins</span></div>'
     + '<table class="data-table" style="border:none; border-radius:0; box-shadow:none;"><thead><tr><th>Email</th><th>Role</th><th></th></tr></thead><tbody>'+permanentRows+'</tbody></table></div>'
@@ -7835,6 +7835,143 @@ if('serviceWorker' in navigator){
     navigator.serviceWorker.register('sw.js').catch(err=>console.warn('Service worker registration failed:', err));
   });
 }
+</script>
+<style id="emd2">
+:root{--color-bg:#f1f4f8;--color-panel:#1d4e9e;--color-panel-dark:#123566;--color-border:#dbe2ea;--color-topbar-top:#fff;--color-topbar-bottom:#fff}
+.topbar-title .line1{color:var(--color-text-muted)}
+.emd-label{display:flex;align-items:center;gap:12px;margin:26px 0 14px;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--color-panel)}
+.emd-label::after{content:"";flex:1;height:1px;background:var(--color-border)}
+.emd-row{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));align-items:start}
+.emd-pair{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.emd-pair .emd-row{grid-template-columns:repeat(2,1fr)}
+.emd-ic,.emd-burger,.emd-menu-only,.emd-shade{display:none}
+@media(min-width:1101px){.emd-maint .emd-row{grid-template-columns:repeat(5,1fr)}}
+@media(min-width:641px){
+.emd-row{row-gap:0}
+.emd-row .module-col{display:grid;grid-row:span 3;grid-template-rows:subgrid;row-gap:0;margin-bottom:12px}
+.emd-row .page-header,.emd-row .page-header>div{display:contents}
+.emd-row .page-header h1{justify-self:start;align-self:end}
+.emd-row .page-subtitle{margin-bottom:16px}
+.emd-pair{grid-template-rows:repeat(4,auto);row-gap:0}
+.emd-pair .emd-group{display:grid;grid-row:span 4;grid-template-rows:subgrid;row-gap:0}
+.emd-pair .emd-row{grid-row:span 3;grid-template-rows:subgrid}
+}
+@media screen{
+html[data-theme=dark]{color-scheme:dark;--color-bg:#0e141b;--color-surface:#18212b;--color-panel:#8dbbf7;--color-panel-dark:#0d2033;--color-topbar-top:#141c25;--color-topbar-bottom:#141c25;--color-accent:#eaa13c;--color-accent-dark:#eaa13c;--color-danger:#ff8b7e;--color-danger-bg:#3a1f1d;--color-success:#6fcf97;--color-text:#e8edf2;--color-text-muted:#93a3b3;--color-border:#2a3644;--color-border-strong:#3d4d5f}
+[data-theme=dark] body{background:var(--color-bg);color:var(--color-text)}
+[data-theme=dark] .alert-item{background:#2c1a1a;border-color:#5a2f2b;border-left-color:var(--color-danger)}
+[data-theme=dark] .safety-banner{background:#241e14}
+[data-theme=dark] .station-card:hover{background:var(--color-surface)}
+[data-theme=dark] .btn-danger{border-color:#5a2f2b}
+[data-theme=dark] .btn-danger:hover{background:#4a2624}
+[data-theme=dark] .data-table th,[data-theme=dark] .setup-box code,[data-theme=dark] .team-card-photo-wrap{background:#202b37}
+[data-theme=dark] .data-table tbody tr td{background:var(--color-surface)}
+[data-theme=dark] .data-table tbody tr:nth-child(even) td,[data-theme=dark] .data-table tbody tr:hover td{background:#1d2732}
+[data-theme=dark] .spec-sheet-header,[data-theme=dark] .equipment-idx,[data-theme=dark] .drawing-icon,[data-theme=dark] .toast,[data-theme=dark] [style*="background:var(--color-panel)"]{background:#24456e!important;color:#fff}
+[data-theme=dark] footer.site-footer{background:#0a0f15}
+[data-theme=dark] .badge-vfd{background:#16301f;color:#8fe0ac}
+[data-theme=dark] [style*="background:#eef1f3"]{background:#202b37!important}
+[data-theme=dark] input,[data-theme=dark] select,[data-theme=dark] textarea{background-color:var(--color-surface);color:var(--color-text)}
+[data-theme=dark] .btn-topbar{border-color:var(--color-border-strong)}
+[data-theme=dark] .sail-logo{background:#fff;padding:3px}
+}
+@media screen and (max-width:640px){
+.topbar{flex-wrap:nowrap!important;gap:8px}
+.topbar .sail-logo{height:38px}.topbar-mark{display:none}
+.topbar-title .line1{font-size:9px;letter-spacing:0}.topbar-title .line2{font-size:14.5px}
+.emd-burger{display:block;flex-shrink:0;font-size:20px;line-height:1;padding:7px 11px}
+.topbar-actions{position:fixed!important;top:0;right:0;bottom:0;width:260px;z-index:61;display:flex!important;flex-direction:column;flex-wrap:nowrap!important;align-items:stretch!important;gap:10px!important;margin:0!important;padding:20px 16px;background:var(--color-topbar-top);overflow-y:auto;transform:translateX(105%);transition:transform .2s;visibility:hidden}
+.emd-open .topbar-actions{transform:none;visibility:visible;box-shadow:-6px 0 24px rgba(0,0,0,.3)}
+.emd-open .emd-shade{display:block;position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55)}
+.topbar-actions .admin-pill{order:-1;overflow-wrap:anywhere;border-radius:8px}
+.topbar-actions .btn{text-align:left;padding:10px 12px}
+.topbar-actions .emd-menu-only{display:block}
+.topbar-actions .emd-themebtn{display:none}
+.emd-seg{display:flex!important;gap:6px}.emd-seg .btn{flex:1;text-align:center;padding:8px 0}
+.emd-seg .on{background:var(--color-panel);color:var(--color-surface)}
+.emd-label{margin:18px 0 8px;text-transform:none;letter-spacing:0;font-size:15px;color:var(--color-text)}
+.emd-label::after{display:none}
+.emd-stations-head{display:none!important}
+#station-grid.emd-home{grid-template-columns:1fr;gap:0;background:var(--color-surface);border:1px solid var(--color-border);border-radius:10px;overflow:hidden}
+#station-grid.emd-home .station-card{animation:none;transform:none!important;box-shadow:none!important;border:0;border-bottom:1px solid var(--color-border);border-radius:0;flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;padding:11px 12px;height:auto}
+#station-grid.emd-home .station-tag{width:34px;font-size:0}#station-grid.emd-home .station-tag::after{content:attr(data-code);font-size:11px;color:var(--color-panel)}
+#station-grid.emd-home .station-card>a{flex:1;min-width:0;text-decoration:none;color:inherit}#station-grid.emd-home h3{font-size:13.5px;font-weight:600}
+#station-grid.emd-home .station-meta{font-size:0}#station-grid.emd-home .station-meta span::after{content:attr(data-n) " \203A";font-size:13px}
+#station-grid.emd-home .station-card-footer{display:none}
+#station-grid.emd-home [data-module-link]{justify-content:center}#station-grid.emd-home [data-module-link] div{margin:0 0 6px!important;font-size:13px!important}#station-grid.emd-home [data-module-link] a{margin-left:6px}
+.emd-pair{display:block}
+.emd-row,.emd-pair .emd-row,.emd-maint .emd-row{grid-template-columns:1fr 1fr;gap:8px;align-items:stretch}
+.emd-row .module-col{min-width:0}.emd-row .page-header{display:none}
+.emd-row .station-grid{height:100%}
+.emd-row .station-card{animation:none;transform:none!important;padding:11px 10px;gap:3px}
+.emd-row .station-tag,.emd-row .station-card-footer{display:none}
+.emd-row .emd-ic{display:block;width:20px;height:20px;color:var(--color-panel)}
+.emd-row h3{font-size:12.5px}.emd-row .station-meta{font-size:11px}
+}
+</style>
+<script>
+(function(){
+const root=document.documentElement, mq=matchMedia('(prefers-color-scheme: dark)');
+const pref=()=>{ try{ return localStorage.getItem('emdTheme')||'auto'; }catch(e){ return 'auto'; } };
+const dark=()=>pref()==='dark'||(pref()==='auto'&&mq.matches);
+function paint(){
+  root.dataset.theme=dark()?'dark':'light';
+  if(window.Chart){ Chart.defaults.color=dark()?'#93a3b3':'#666'; Chart.defaults.borderColor=dark()?'#2a3644':'rgba(0,0,0,.1)'; }
+  const b=document.querySelector('.emd-themebtn'); if(b) b.textContent=dark()?'\u2600 Light':'\u263E Dark';
+  document.querySelectorAll('[data-pick]').forEach(x=>x.classList.toggle('on',x.dataset.pick===pref()));
+}
+function setPref(v){ try{ localStorage.setItem('emdTheme',v); }catch(e){} paint(); if(location.hash==='#/dashboard') renderRoute(); }
+mq.addEventListener('change',paint);
+const el=(tag,cls,html)=>{ const n=document.createElement(tag); n.className=cls; if(html) n.innerHTML=html; return n; };
+function decorateTopbar(){
+  const bar=document.querySelector('#topbar-root .topbar'), acts=bar&&bar.querySelector('.topbar-actions');
+  if(!acts||bar.querySelector('.emd-burger')) return;
+  const close=()=>bar.classList.remove('emd-open');
+  const tb=el('button','btn btn-topbar emd-themebtn'); tb.onclick=()=>setPref(dark()?'light':'dark');
+  const home=el('a','btn btn-topbar emd-menu-only','Home'); home.href='#/';
+  acts.prepend(tb,home);
+  if(acts.querySelector('a[href="#/admin-settings"]')){ const log=el('a','btn btn-topbar emd-menu-only','Activity log'); log.href='#/activity-log'; acts.querySelector('a[href="#/admin-settings"]').after(log); }
+  const seg=el('div','emd-menu-only emd-seg',['auto','light','dark'].map(v=>'<button class="btn btn-topbar" data-pick="'+v+'">'+v[0].toUpperCase()+v.slice(1)+'</button>').join(''));
+  seg.onclick=e=>{ if(e.target.dataset.pick) setPref(e.target.dataset.pick); };
+  const out=acts.querySelector('#logout-btn, #login-btn'); if(out) out.before(seg); else acts.append(seg);
+  acts.addEventListener('click',e=>{ if(e.target.closest('a, #logout-btn, #login-btn')) close(); });
+  const burger=el('button','btn btn-topbar emd-burger','\u2630'); burger.setAttribute('aria-label','Menu'); burger.onclick=()=>bar.classList.add('emd-open');
+  const shade=el('div','emd-shade'); shade.onclick=close;
+  bar.append(burger,shade);
+  paint();
+}
+const ICONS={'#/pm-search':'M14.5 6a4 4 0 0 0-5 5L4 16.5 7.5 20l5.5-5.5a4 4 0 0 0 5-5L15 12.5 11.5 9z','#/breakdown-search':'M13 3 5 14h6l-1 7 8-11h-6z','#/earthpit-directory':'M12 3v9M5 12h14M8 16h8M10.5 20h3','#/dashboard':'M4 20V10M10 20V4M16 20v-7M21 20H3','#/modifications':'M4 20h4L20 8l-4-4L4 16zM14 6l4 4','#/safety':'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z','#/ppe':'M7 21v-6L5 9l2-1 2 4V4h2v7-8h2v8-7h2v8-5h2v10l-2 4v2z','#/contracts':'M6 3h9l4 4v14H6zM9 12h7M9 16h7','#/team':'M9 4.5a3.5 3.5 0 1 0 .1 0M3 20c0-4 3-6 6-6s6 2 6 6M16 5a3 3 0 0 1 0 6M18 14c2 1 3 3 3 6'};
+function arrangeHome(){
+  const app=document.getElementById('app'), grid=document.getElementById('station-grid');
+  if(!grid||app.querySelector('.emd-group')) return;
+  const find=l=>app.querySelector('[data-module-link="'+l+'"]');
+  const team=find('#/team');
+  if(!team) return;
+  const teamGrid=team.parentElement, teamHead=teamGrid.previousElementSibling, teamCol=el('div','module-col');
+  teamGrid.before(teamCol); teamCol.append(teamHead,teamGrid); teamHead.style.marginTop='';
+  Object.keys(ICONS).forEach(l=>{ const c=find(l); if(c) c.insertAdjacentHTML('afterbegin','<svg class="emd-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+ICONS[l]+'"/></svg>'); });
+  const mod=find('#/modifications'); if(mod) mod.closest('.module-col').querySelectorAll('h1,h3').forEach(h=>h.textContent='Engg. Modifications');
+  const rows=[...app.querySelectorAll('.module-row')];
+  const group=(name,cls,links)=>{ const g=el('section','emd-group '+cls,'<div class="emd-label">'+name+'</div><div class="emd-row"></div>'); links.forEach(l=>{ const c=find(l); if(c) g.lastChild.append(c.closest('.module-col')); }); return g; };
+  const pair=el('div','emd-pair');
+  const maint=group('Maintenance','emd-maint',['#/pm-search','#/breakdown-search','#/earthpit-directory','#/dashboard','#/modifications']);
+  pair.append(group('Safety','emd-safety',['#/safety','#/ppe']), group('Electrical Section','emd-elec',['#/contracts','#/team']));
+  grid.classList.add('emd-home');
+  grid.after(maint,pair);
+  const ai=document.getElementById('ai-search-input'); if(ai&&matchMedia('(max-width:640px)').matches) ai.placeholder='Ask about your records';
+  rows.forEach(r=>r.remove());
+  const eyebrow=app.querySelector('.page-eyebrow'), head=eyebrow&&eyebrow.nextElementSibling;
+  if(head){ eyebrow.before(el('div','emd-label','Stations')); eyebrow.classList.add('emd-stations-head'); head.classList.add('emd-stations-head'); }
+  grid.querySelectorAll('.station-card[data-station-link]').forEach(c=>{
+    const t=c.querySelector('.station-tag'), m=c.querySelector('.station-meta span');
+    t.dataset.code=t.textContent.split('\u00B7')[0].trim(); m.dataset.n=parseInt(m.textContent,10);
+  });
+}
+const bar0=renderTopbar; renderTopbar=function(){ bar0.apply(this,arguments); decorateTopbar(); };
+const home0=renderHomePage; renderHomePage=function(){ home0.apply(this,arguments); arrangeHome(); };
+const route0=renderRoute; renderRoute=function(){ paint(); route0.apply(this,arguments); };
+paint(); decorateTopbar(); arrangeHome();
+})();
 </script>
 </body>
 </html>
