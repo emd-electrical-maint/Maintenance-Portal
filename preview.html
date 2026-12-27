@@ -7951,6 +7951,7 @@ function arrangeHome(){
   const teamGrid=team.parentElement, teamHead=teamGrid.previousElementSibling, teamCol=el('div','module-col');
   teamGrid.before(teamCol); teamCol.append(teamHead,teamGrid); teamHead.style.marginTop='';
   Object.keys(ICONS).forEach(l=>{ const c=find(l); if(c) c.insertAdjacentHTML('afterbegin','<svg class="emd-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+ICONS[l]+'"/></svg>'); });
+  const mod=find('#/modifications'); if(mod) mod.closest('.module-col').querySelectorAll('h1,h3').forEach(h=>h.textContent='Engg. Modifications');
   const rows=[...app.querySelectorAll('.module-row')];
   const group=(name,cls,links)=>{ const g=el('section','emd-group '+cls,'<div class="emd-label">'+name+'</div><div class="emd-row"></div>'); links.forEach(l=>{ const c=find(l); if(c) g.lastChild.append(c.closest('.module-col')); }); return g; };
   const pair=el('div','emd-pair');
