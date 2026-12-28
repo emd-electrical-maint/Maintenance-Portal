@@ -8091,5 +8091,16 @@ function emdBoltPdf(doc, x, y, equipmentId, bolts){
   doc.setTextColor(0,0,0);
 }
 </script>
+<style id="emd4">
+@media screen{
+.emd-label{background:#e1ebf9;color:#123f86;padding:9px 14px;border-radius:8px}
+.emd-label::after{display:none}
+html[data-theme=dark] .emd-label{background:#1f3a5c;color:#d6e6fb}
+}
+@media screen and (max-width:640px){
+#station-grid.emd-home [data-station-link]:nth-child(even){background:#f3f6fa}
+html[data-theme=dark] #station-grid.emd-home [data-station-link]:nth-child(even){background:#1d2835}
+}
+</style>
 </body>
 </html>
