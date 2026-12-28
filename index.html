@@ -1062,6 +1062,13 @@ function initAuth(){
   });
 }
 
+const FIXED_NAMES = { 'aiman12ali@gmail.com':'Aiman Ali', 'emd.electrical.maint@gmail.com':'EMD Electrical Admin' };
+function nameOf(email){
+  const e = String(email||'');
+  const entry = ((DB&&DB.accessList)||[]).find(a=>a.email===e);
+  return FIXED_NAMES[e] || (entry && entry.name) || e.split('@')[0];
+}
+
 function isAdmin(){
   if(!accessToken) return false;
   if(CONFIG.ADMIN_EMAILS.includes(currentUserEmail)) return true; // permanent, hardcoded bootstrap admins -- never affected by Admin Settings
@@ -1118,11 +1125,11 @@ function renderTopbar(){
     + '<div class="topbar-actions">'
     + (!hasPassedGate() ? ''
       : isAdmin()
-        ? '<a href="#/admin-settings" class="btn btn-topbar" style="text-decoration:none;">Admin Settings</a><div class="admin-pill"><span class="status-dot"></span><span>Admin: '+escapeHtml(currentUserEmail||'')+'</span></div><button class="btn btn-topbar" id="logout-btn">Log out</button>'
+        ? '<a href="#/admin-settings" class="btn btn-topbar" style="text-decoration:none;">Admin Settings</a><div class="admin-pill"><span class="status-dot"></span><span title="'+escapeHtml(currentUserEmail||'')+'">Admin: '+escapeHtml(nameOf(currentUserEmail))+'</span></div><button class="btn btn-topbar" id="logout-btn">Log out</button>'
         : isOperator()
-          ? '<div class="admin-pill"><span class="status-dot"></span><span>Operator: '+escapeHtml(currentUserEmail||'')+'</span></div><button class="btn btn-topbar" id="logout-btn">Log out</button>'
+          ? '<div class="admin-pill"><span class="status-dot"></span><span title="'+escapeHtml(currentUserEmail||'')+'">Operator: '+escapeHtml(nameOf(currentUserEmail))+'</span></div><button class="btn btn-topbar" id="logout-btn">Log out</button>'
           : accessToken
-          ? '<div class="admin-pill"><span class="status-dot"></span><span>Viewer: '+escapeHtml(currentUserEmail||'')+'</span></div><button class="btn btn-topbar" id="logout-btn">Log out</button>'
+          ? '<div class="admin-pill"><span class="status-dot"></span><span title="'+escapeHtml(currentUserEmail||'')+'">Viewer: '+escapeHtml(nameOf(currentUserEmail))+'</span></div><button class="btn btn-topbar" id="logout-btn">Log out</button>'
           : '<button class="btn btn-topbar" id="login-btn">Sign in</button>')
     + '</div></div>';
 
@@ -7784,13 +7791,13 @@ function renderAdminSettingsPage(){
   const dbAdminCount = accessList.filter(a=>a.role==='admin').length;
 
   const permanentRows = CONFIG.ADMIN_EMAILS.map(email=>
-    '<tr><td>'+escapeHtml(email)+'</td><td><span class="flag" style="padding:2px 10px; border-radius:20px; font-weight:600; background:#eef1f3; color:var(--color-text-muted);">Admin (permanent)</span></td><td class="muted">Hardcoded &mdash; cannot be changed here</td></tr>'
+    '<tr><td>'+escapeHtml(nameOf(email))+'</td><td>'+escapeHtml(email)+'</td><td><span class="flag" style="padding:2px 10px; border-radius:20px; font-weight:600; background:#eef1f3; color:var(--color-text-muted);">Admin (permanent)</span></td><td class="muted">Hardcoded &mdash; cannot be changed here</td></tr>'
   ).join('');
 
   const managedRows = accessList.map(a=>
-    '<tr><td>'+escapeHtml(a.email)+'</td>'
+    '<tr><td>'+escapeHtml(nameOf(a.email))+'</td><td>'+escapeHtml(a.email)+'</td>'
     + '<td><span class="flag" style="padding:2px 10px; border-radius:20px; font-weight:600; background:'+(a.role==='admin'?'#fdf6ea; color:var(--color-accent-dark)':'#eef4f0; color:var(--color-success)')+';">'+(a.role==='admin'?'Admin':a.role==='viewer'?'Viewer':'Operator')+'</span></td>'
-    + '<td class="row-actions"><button class="btn btn-danger btn-sm" data-remove-access="'+escapeHtml(a.email)+'">Remove</button></td></tr>'
+    + '<td class="row-actions"><button class="btn btn-outline btn-sm" data-name-access="'+escapeHtml(a.email)+'">Edit name</button> <button class="btn btn-danger btn-sm" data-remove-access="'+escapeHtml(a.email)+'">Remove</button></td></tr>'
   ).join('');
 
   const banner = DB.homepageBanner;
@@ -7809,14 +7816,14 @@ function renderAdminSettingsPage(){
     + '<span>Adding someone here only grants them access <strong>inside this app</strong>.</span></div>'
     + '<div class="page-header" style="margin-bottom:14px;"><div><h1 style="font-size:19px;">Access Management</h1></div></div>'
     + '<div class="spec-sheet" style="margin-bottom:24px;"><div class="spec-sheet-header"><span>Permanent Admins</span></div>'
-    + '<table class="data-table" style="border:none; border-radius:0; box-shadow:none;"><thead><tr><th>Email</th><th>Role</th><th></th></tr></thead><tbody>'+permanentRows+'</tbody></table></div>'
+    + '<table class="data-table" style="border:none; border-radius:0; box-shadow:none;"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead><tbody>'+permanentRows+'</tbody></table></div>'
     + '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">'
     + '<div class="page-subtitle" style="margin:0;">Additional people, managed from here &mdash; no code changes or redeploys needed.</div>'
     + '<button class="btn btn-primary btn-sm" id="add-access-btn">+ Add person</button>'
     + '</div>'
     + (accessList.length===0
       ? '<div class="empty-state"><h3>No additional people yet</h3><p>Add your first Admin or Operator above.</p></div>'
-      : '<table class="data-table" style="margin-bottom:32px;"><thead><tr><th>Email</th><th>Role</th><th></th></tr></thead><tbody>'+managedRows+'</tbody></table>')
+      : '<table class="data-table" style="margin-bottom:32px;"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead><tbody>'+managedRows+'</tbody></table>')
     + '<div class="page-header" style="margin-top:28px; margin-bottom:14px;"><div><h1 style="font-size:19px;">Homepage (Gate Screen) Banner</h1></div></div>'
     + '<div class="spec-sheet" style="margin-bottom:24px;"><div class="spec-sheet-header"><span>Gate Screen Banner</span></div><div style="padding:18px;">'+bannerSectionHtml+'</div></div>'
     + '<div class="page-header" style="margin-top:28px; margin-bottom:14px;"><div><h1 style="font-size:19px;">Activity Log</h1></div></div>'
@@ -7825,6 +7832,7 @@ function renderAdminSettingsPage(){
     + '<a href="#/activity-log" class="btn btn-outline btn-sm">Open Activity Log &rarr;</a></div></div>';
 
   document.getElementById('add-access-btn').addEventListener('click', ()=>openAddAccessModal());
+  document.querySelectorAll('[data-name-access]').forEach(btn=>btn.addEventListener('click', ()=>openAccessNameModal(btn.dataset.nameAccess)));
   document.querySelectorAll('[data-remove-access]').forEach(btn=>btn.addEventListener('click', ()=>{
     const email = btn.dataset.removeAccess;
     const entry = accessList.find(a=>a.email===email);
@@ -7844,6 +7852,31 @@ function renderAdminSettingsPage(){
   if(removeBannerBtn) removeBannerBtn.addEventListener('click', deleteBanner);
 }
 
+function openAccessNameModal(email){
+  const entry = (DB.accessList||[]).find(a=>a.email===email);
+  if(!entry) return;
+  openModal(
+    'Edit Name',
+    '<div id="modal-form-error"></div>'
+    + '<div class="field"><label>Name for '+escapeHtml(email)+'</label><input type="text" id="access-name-input" value="'+escapeHtml(entry.name||'')+'"></div>',
+    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Save</button>'
+  );
+  document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
+  document.getElementById('modal-save-btn').addEventListener('click', async ()=>{
+    const saveBtn = document.getElementById('modal-save-btn');
+    saveBtn.disabled = true; saveBtn.textContent = 'Saving\u2026';
+    entry.name = document.getElementById('access-name-input').value.trim();
+    logActivity('edited', 'Access Name', email, '#/admin-settings');
+    try {
+      await saveDb();
+      closeModal(); toast('Name saved.', 'success'); renderTopbar(); renderAdminSettingsPage();
+    } catch(e){
+      document.getElementById('modal-form-error').innerHTML = '<div class="form-error">'+escapeHtml(e.message)+'</div>';
+      saveBtn.disabled = false; saveBtn.textContent = 'Save';
+    }
+  });
+}
+
 function renderActivityLogPage(){
   const app = document.getElementById('app');
   if(!isAdmin()){
@@ -7857,7 +7890,7 @@ function renderActivityLogPage(){
   const rows = entries.map(e=>{
     const actionLabel = e.action==='added'?'added':e.action==='edited'?'edited':'deleted';
     const rowHtml = '<td class="mono">'+new Date(e.timestamp).toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})+'</td>'
-      + '<td>'+escapeHtml(e.actorEmail||'\u2014')+'</td>'
+      + '<td title="'+escapeHtml(e.actorEmail||'')+'">'+escapeHtml(nameOf(e.actorEmail)||'\u2014')+'</td>'
       + '<td><span class="mono" style="text-transform:uppercase; font-size:11px; color:var(--color-text-muted);">'+actionLabel+'</span></td>'
       + '<td>'+escapeHtml(e.recordType||'\u2014')+'</td>'
       + '<td>'+escapeHtml(e.recordLabel||'\u2014')+'</td>';
@@ -7884,6 +7917,7 @@ function openAddAccessModal(){
     'Add Person',
     '<div id="modal-form-error"></div>'
     + '<div class="field"><label>Google account email</label><input type="email" id="access-email-input" placeholder="name@gmail.com"></div>'
+    + '<div class="field"><label>Name</label><input type="text" id="access-name-input" placeholder="Name shown in the portal"></div>'
     + '<div class="field"><label>Role</label><select id="access-role-input"><option value="operator">Operator &mdash; can add/edit transactional data (Vibration, Earth Pit, Breakdowns, PM), no deletes</option><option value="admin">Admin &mdash; full access, including deletes and master data</option><option value="viewer">Viewer &mdash; view only</option></select></div>'
     + '<p class="helper-text">Also share the portal folder in Google Drive with this email: Editor for Operator or Admin, Viewer for Viewer.</p>',
     '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Add</button>'
@@ -7898,7 +7932,7 @@ function openAddAccessModal(){
     if((DB.accessList||[]).some(a=>a.email.toLowerCase()===email)){ errBox.innerHTML = '<div class="form-error">This email is already on the access list.</div>'; return; }
     const saveBtn = document.getElementById('modal-save-btn');
     saveBtn.disabled = true; saveBtn.textContent = 'Adding\u2026';
-    const newEntry = { email, role, addedBy: currentUserEmail||'admin', addedAt: new Date().toISOString() };
+    const newEntry = { email, role, name: document.getElementById('access-name-input').value.trim(), addedBy: currentUserEmail||'admin', addedAt: new Date().toISOString() };
     DB.accessList = DB.accessList || [];
     DB.accessList.push(newEntry);
     const logEntry = logActivity('added', 'Access Grant ('+role+')', email, '#/admin-settings');
