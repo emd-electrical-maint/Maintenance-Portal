@@ -406,12 +406,7 @@ function clearAuthStorage(){
   try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch(e){}
 }
 
-let guestModeChosen = false;
-const GUEST_STORAGE_KEY = 'emdPortalGuestMode';
-function saveGuestModeToStorage(){ try { sessionStorage.setItem(GUEST_STORAGE_KEY, '1'); } catch(e){} }
-function loadGuestModeFromStorage(){ try { guestModeChosen = sessionStorage.getItem(GUEST_STORAGE_KEY)==='1'; } catch(e){} }
-function clearGuestModeStorage(){ try { sessionStorage.removeItem(GUEST_STORAGE_KEY); } catch(e){} }
-function hasPassedGate(){ return Boolean(accessToken) || guestModeChosen; }
+function hasPassedGate(){ return Boolean(accessToken) || hasSavedCopy(); }
 
 let currentEquipmentCache = null; // convenience cache for the currently open equipment page
 
@@ -653,28 +648,6 @@ function getExtension(name){ return (name||'').split('.').pop().toLowerCase(); }
 /* ============================================================
    Google Drive helpers (plain fetch, no client library needed)
    ============================================================ */
-async function driveFetchPublic(path, params, allowRetry){
-  if(allowRetry === undefined) allowRetry = true;
-  const url = new URL(DRIVE_FILES_URL + path);
-  url.searchParams.set('key', CONFIG.DRIVE_API_KEY);
-  Object.entries(params||{}).forEach(([k,v])=>url.searchParams.set(k,v));
-  let res;
-  const maxAttempts = allowRetry ? 3 : 1;
-  for(let attempt=1; attempt<=maxAttempts; attempt++){
-    try {
-      res = await fetch(url.toString());
-      break; // got a real response (even an error status) -- stop retrying, handle it below
-    } catch(networkErr){
-      if(attempt===maxAttempts){
-        throw new Error('Could not reach Google Drive after several attempts. Check your internet connection and try again.');
-      }
-      await new Promise(r=>setTimeout(r, 700*attempt));
-    }
-  }
-  if(!res.ok) throw new Error('Drive read failed ('+res.status+')');
-  return res;
-}
-
 async function driveFetchAuthed(url, options){
   options = options || {};
   options.headers = Object.assign({}, options.headers, { Authorization: 'Bearer '+accessToken });
@@ -699,6 +672,7 @@ async function driveFetchAuthed(url, options){
     accessToken = null; currentUserEmail = null; tokenExpiresAt = 0;
     clearAuthStorage();
     renderTopbar();
+    offerSignInAgain();
     throw new Error('Your session has expired. Please sign in again.');
   }
   if(!res.ok){
@@ -708,13 +682,8 @@ async function driveFetchAuthed(url, options){
   return res;
 }
 
-async function driveGetJson(fileId, allowRetry){
-  const res = await driveFetchPublic('/'+fileId, { alt:'media' }, allowRetry);
-  return res.json();
-}
-
 async function driveSaveJson(fileId, data){
-  return driveFetchAuthed(DRIVE_UPLOAD_URL+'/'+fileId+'?uploadType=media', {
+  return driveFetchAuthed(DRIVE_UPLOAD_URL+'/'+fileId+'?uploadType=media&fields=headRevisionId,modifiedTime', {
     method:'PATCH',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify(data)
@@ -784,61 +753,277 @@ async function driveSetPublicReadable(fileId){
   });
 }
 
-async function driveDeleteFile(fileId){
-  if(!fileId) return;
-  try { await driveFetchAuthed(DRIVE_FILES_URL+'/'+fileId, { method:'DELETE' }); }
-  catch(e){ console.warn('Could not delete Drive file '+fileId, e); }
-}
-
-function driveViewUrl(fileId){ return DRIVE_FILES_URL+'/'+fileId+'?alt=media&key='+CONFIG.DRIVE_API_KEY; }
-function driveDownloadUrl(fileId){ return 'https://drive.google.com/uc?export=download&id='+fileId; }
-function drivePdfPreviewUrl(fileId){ return 'https://drive.google.com/file/d/'+fileId+'/preview'; }
-
 /* ============================================================
-   Data load / save (whole-file read-modify-write, same strategy
-   the original Node server used with its local db.json)
+   Data load / save: signed-in reads, saved copy, safe saving
    ============================================================ */
-async function fetchAndNormalizeDb(allowRetry){
-  const fresh = await driveGetJson(CONFIG.DB_FILE_ID, allowRetry);
-  fresh.stations = fresh.stations || [];
-  fresh.equipment = fresh.equipment || [];
-  fresh.nameplates = fresh.nameplates || {};
-  fresh.vibrationRecords = fresh.vibrationRecords || [];
-  fresh.drawings = fresh.drawings || [];
-  fresh.breakdownHistory = fresh.breakdownHistory || [];
-  fresh.stationDrawings = fresh.stationDrawings || [];
-  fresh.earthPitYears = fresh.earthPitYears || [];
-  fresh.earthPitRecords = fresh.earthPitRecords || [];
-  fresh.safetyDocuments = fresh.safetyDocuments || [];
-  fresh.handGloves = fresh.handGloves || [];
-  fresh.handGloveTests = fresh.handGloveTests || [];
-  fresh.stationSLD = fresh.stationSLD || [];
-  fresh.dismissedAlerts = fresh.dismissedAlerts || [];
-  fresh.homepageBanner = fresh.homepageBanner || null;
-  fresh.executives = fresh.executives || [];
-  fresh.nonExecutives = fresh.nonExecutives || [];
-  fresh.contracts = fresh.contracts || [];
-  fresh.contractDocuments = fresh.contractDocuments || [];
-  fresh.stationUPS = fresh.stationUPS || [];
-  fresh.upsTestReports = fresh.upsTestReports || [];
-  fresh.stationBreakdowns = fresh.stationBreakdowns || [];
-  fresh.pmRecords = fresh.pmRecords || [];
-  fresh.accessList = fresh.accessList || [];
-  fresh.activityLog = fresh.activityLog || [];
-  fresh.engineeringModifications = fresh.engineeringModifications || [];
-  fresh.modificationIdCounters = fresh.modificationIdCounters || {};
-  fresh.vibrationRecords.forEach(r=>{ if(r.remarks===undefined || r.remarks===null) r.remarks = ''; });
-  fresh.equipment.forEach(e=>{ if(!e.tier) e.tier = 'Main'; });
-  return fresh;
+const CACHE_KEY = 'emdPortalCache';
+const BANNER_KEY = 'emdPortalBanner';
+let baseJson = null;
+let baseRev = null;
+let staleSince = null;
+let unconfirmedJson = null;// a save that was sent but never acknowledged
+let saveChain = Promise.resolve();
+const deleteQueue = new Set();
+function normalizeDb(fresh){
+const lists = ['stations','equipment','vibrationRecords','drawings','breakdownHistory','stationDrawings','earthPitYears','earthPitRecords','safetyDocuments','handGloves','handGloveTests','stationSLD','dismissedAlerts','executives','nonExecutives','contracts','contractDocuments','stationUPS','upsTestReports','stationBreakdowns','pmRecords','accessList','activityLog','engineeringModifications'];
+lists.forEach(k=>{ fresh[k] = fresh[k] || []; });
+fresh.nameplates = fresh.nameplates || {};
+fresh.modificationIdCounters = fresh.modificationIdCounters || {};
+fresh.homepageBanner = fresh.homepageBanner || null;
+fresh.vibrationRecords.forEach(r=>{ if(r.remarks===undefined || r.remarks===null) r.remarks = ''; });
+fresh.equipment.forEach(e=>{ if(!e.tier) e.tier = 'Main'; });
+return fresh;
 }
-
+function readCache(){
+try { const c = JSON.parse(localStorage.getItem(CACHE_KEY)); return (c && c.json) ? c : null; } catch(e){ return null; }
+}
+function writeCache(){
+try { localStorage.setItem(CACHE_KEY, JSON.stringify({ json: baseJson, rev: baseRev, savedAt: Date.now() })); } catch(e){ console.warn('Could not keep a copy on this device', e); }
+}
+function clearCache(){ try { localStorage.removeItem(CACHE_KEY); } catch(e){} }
+function hasSavedCopy(){ return Boolean(localStorage.getItem('emdPortalHint') && readCache()); }
+const DB_URL = ()=>DRIVE_FILES_URL+'/'+CONFIG.DB_FILE_ID;
+async function fetchRev(){
+const j = await (await driveFetchAuthed(DB_URL()+'?fields=headRevisionId,modifiedTime', { cache:'no-store' })).json();
+return j.headRevisionId || j.modifiedTime;
+}
+async function downloadDb(){
+const res = await driveFetchAuthed(DB_URL()+'?alt=media', { cache:'no-store' });
+return normalizeDb(await res.json());
+}
+function isNoAccessError(e){
+return /\(404\)|insufficientFilePermissions|does not have sufficient permissions/i.test(e.message||'');
+}
+function useCopy(c){
+DB = normalizeDb(JSON.parse(c.json));
+baseJson = JSON.stringify(DB); baseRev = c.rev;
+}
 async function loadDb(){
-  DB = await fetchAndNormalizeDb();
+const cached = readCache();
+if(!accessToken){
+if(cached && hasSavedCopy()){ useCopy(cached); staleSince = cached.savedAt; }
+else { DB = normalizeDb(emptyDb()); baseJson = null; baseRev = null; staleSince = null; }
+return;
 }
-
-async function saveDb(){
-  await driveSaveJson(CONFIG.DB_FILE_ID, DB);
+try {
+const rev = await fetchRev();
+if(cached && cached.rev === rev){ useCopy(cached); }
+else { DB = await downloadDb(); baseJson = JSON.stringify(DB); baseRev = rev; }
+staleSince = null; unconfirmedJson = null;
+writeCache();
+keepBanner();
+} catch(e){
+if(isNoAccessError(e)){
+clearCache(); DB = normalizeDb(emptyDb());
+const err = new Error('This Google account has no access to the portal\u2019s files. Sign in with another account or ask the admin for access.');
+err.noAccess = true; throw err;
 }
+if(!cached) throw e;
+useCopy(cached); staleSince = cached.savedAt;
+}
+}
+const keyOf = x => (x && typeof x==='object') ? (x.id !== undefined ? x.id : (x.email !== undefined ? x.email : null)) : null;
+const isObj = x => x && typeof x==='object' && !Array.isArray(x);
+function same(a,b){
+if(a===b) return true;
+if(!a || !b || typeof a!=='object' || typeof b!=='object' || Array.isArray(a)!==Array.isArray(b)) return false;
+const ka = Object.keys(a), kb = Object.keys(b);
+return ka.length===kb.length && ka.every(k=>Object.prototype.hasOwnProperty.call(b,k) && same(a[k],b[k]));
+}
+function pick(b,l,r,key){
+if(l===undefined) return b!==undefined ? undefined : r;
+if(r===undefined) return b===undefined ? l : (same(l,b) ? undefined : l);
+return merge3(b,l,r,key);
+}
+function merge3(b,l,r,key){
+if(same(l,b)) return r;
+if(same(r,b) || same(l,r)) return l;
+if(Array.isArray(l) && Array.isArray(r)){
+const bb = Array.isArray(b) ? b : [];
+if([l,r,bb].every(a=>a.every(x=>keyOf(x)!==null))){
+const map = a => new Map(a.map(x=>[keyOf(x),x]));
+const mb = map(bb), ml = map(l), mr = map(r);
+return [...new Set([...mr.keys(), ...ml.keys()])].map(k=>pick(mb.get(k), ml.get(k), mr.get(k))).filter(v=>v!==undefined);
+}
+if([l,r,bb].every(a=>a.every(x=>typeof x!=='object'))){
+const out = r.filter(x=>!(bb.includes(x) && !l.includes(x)));
+l.forEach(x=>{ if(!bb.includes(x) && !out.includes(x)) out.push(x); });
+return out;
+}
+return l;
+}
+if(isObj(l) && isObj(r)){
+if(l.id!==r.id || (l.id===undefined && l.fileId!==r.fileId)) return l;
+const bo = isObj(b) ? b : {}, out = {};
+new Set([...Object.keys(r), ...Object.keys(l)]).forEach(k=>{
+const v = pick(bo[k], l[k], r[k], key==='modificationIdCounters' ? '#count' : k);
+if(v!==undefined) out[k] = v;
+});
+return out;
+}
+if(key==='#count') return Math.max(l,r);
+return l;
+}
+function morph(target, source){
+const fits = (a,b)=> a && b && typeof a==='object' && typeof b==='object' && Array.isArray(a)===Array.isArray(b);
+if(Array.isArray(target)){
+const old = new Map(); target.forEach(x=>{ const k=keyOf(x); if(k!==null) old.set(k,x); });
+const out = source.map((x,i)=>{ const k=keyOf(x); const o = k!==null ? old.get(k) : target[i]; return fits(o,x) ? morph(o,x) : x; });
+target.length = 0; out.forEach(v=>target.push(v));
+return target;
+}
+Object.keys(target).forEach(k=>{ if(!(k in source)) delete target[k]; });
+Object.keys(source).forEach(k=>{ target[k] = fits(target[k], source[k]) ? morph(target[k], source[k]) : source[k]; });
+return target;
+}
+async function doSave(){
+if(baseJson===null) throw new Error('Portal data has not loaded yet. Please sign in and try again.');
+let sent = null;
+try {
+const rev = await fetchRev();
+if(rev !== baseRev){
+const remote = await downloadDb();
+const base = (unconfirmedJson && same(remote, JSON.parse(unconfirmedJson))) ? unconfirmedJson : baseJson;
+const merged = merge3(JSON.parse(base), JSON.parse(JSON.stringify(DB)), remote);
+baseJson = JSON.stringify(remote); baseRev = rev;
+morph(DB, merged);
+}
+sent = JSON.stringify(DB);
+let newRev;
+try {
+const j = await (await driveSaveJson(CONFIG.DB_FILE_ID, DB)).json();
+newRev = j.headRevisionId || j.modifiedTime;
+} catch(e){
+let arrived = false;
+try { const nowRev = await fetchRev(); arrived = same(await downloadDb(), JSON.parse(sent)); if(arrived) newRev = nowRev; }
+catch(_){ unconfirmedJson = sent; }
+if(!arrived) throw e;
+}
+baseJson = sent; baseRev = newRev; staleSince = null; unconfirmedJson = null;
+writeCache(); renderSavedBar();
+} catch(e){
+morph(DB, JSON.parse(baseJson));
+deleteQueue.clear();
+throw e;
+}
+flushDeletes(true);
+}
+function saveDb(){
+const run = saveChain.then(doSave);
+saveChain = run.catch(()=>{});
+return run;
+}
+async function removeDriveFile(fileId){
+try { await driveFetchAuthed(DRIVE_FILES_URL+'/'+fileId, { method:'DELETE' }); }
+catch(e){ console.warn('Could not delete Drive file '+fileId, e); }
+}
+function flushDeletes(afterSave){
+const now = JSON.stringify(DB), jobs = [];
+deleteQueue.forEach(id=>{
+if(baseJson!==null && !baseJson.includes(id) && !now.includes(id)){ jobs.push(removeDriveFile(id)); deleteQueue.delete(id); }
+});
+if(afterSave) deleteQueue.clear();
+return Promise.all(jobs);
+}
+function driveDeleteFile(fileId){
+if(!fileId) return Promise.resolve();
+deleteQueue.add(fileId);
+return flushDeletes(false);
+}
+const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==';
+const fileCache = new Map();
+function driveViewUrl(fileId){ return PIXEL+'#drive='+fileId; }
+function driveDownloadUrl(fileId){ return '#drive='+fileId; }
+function drivePdfPreviewUrl(fileId){ return '#drive='+fileId; }
+const driveIdOf = url => (String(url||'').split('#drive=')[1] || '');
+function fetchDriveBlob(fileId){
+if(!fileCache.has(fileId)){
+const p = driveFetchAuthed(DRIVE_FILES_URL+'/'+fileId+'?alt=media').then(r=>r.blob());
+fileCache.set(fileId, p);
+p.catch(()=>fileCache.delete(fileId));
+}
+return fileCache.get(fileId);
+}
+const urlCache = new Map();
+async function driveBlobUrl(fileId){
+if(!urlCache.has(fileId)) urlCache.set(fileId, URL.createObjectURL(await fetchDriveBlob(fileId)));
+return urlCache.get(fileId);
+}
+function hydrateImages(root){
+const imgs = root.matches && root.matches('img') ? [root] : (root.querySelectorAll ? [...root.querySelectorAll('img')] : []);
+imgs.forEach(img=>{
+const id = driveIdOf(img.getAttribute('src'));
+if(!id || !accessToken) return;
+driveBlobUrl(id).then(u=>{ img.src = u; }).catch(e=>console.warn('Photo not loaded', e));
+});
+}
+new MutationObserver(list=>list.forEach(m=>m.addedNodes.forEach(n=>{ if(n.nodeType===1) hydrateImages(n); })))
+.observe(document.body, { childList:true, subtree:true });
+async function downloadDriveFile(fileId){
+if(!accessToken){ toast('Please sign in to open files.', 'error'); return; }
+try {
+toast('Downloading\u2026');
+const meta = await (await driveFetchAuthed(DRIVE_FILES_URL+'/'+fileId+'?fields=name')).json();
+const url = URL.createObjectURL(new Blob([await fetchDriveBlob(fileId)], { type:'application/octet-stream' }));
+const a = document.createElement('a'); a.href = url; a.download = meta.name || 'file';
+document.body.appendChild(a); a.click(); a.remove();
+setTimeout(()=>URL.revokeObjectURL(url), 60000);
+} catch(e){ toast('Could not download: '+e.message, 'error'); }
+}
+document.addEventListener('click', e=>{
+const a = e.target.closest && e.target.closest('a[href*="#drive="]');
+if(!a) return;
+e.preventDefault();
+const href = a.getAttribute('href'), id = driveIdOf(href);
+if(href.startsWith('data:')) openPreviewModal({ kind:'drive-image', url:href, title:a.title||'Photo' });
+else downloadDriveFile(id);
+}, true);
+async function showDrivePdf(body, fileId, title){
+body.innerHTML = '<div class="preview-unsupported"><p>'+(accessToken ? 'Opening\u2026' : 'Please sign in to open this file.')+'</p></div>';
+if(!accessToken) return;
+const token = Symbol(); body._job = token;
+try {
+const url = URL.createObjectURL(new Blob([await fetchDriveBlob(fileId)], { type:'application/pdf' }));
+if(body._job !== token || !body.firstChild) return;
+const inline = navigator.pdfViewerEnabled !== false;
+body.innerHTML = (inline ? '<iframe src="'+url+'" class="preview-frame" title="'+escapeHtml(title||'')+'"></iframe>' : '')
++ '<div style="display:flex; gap:10px; justify-content:center; padding:'+(inline?'8px':'28px')+';">'
++ (inline ? '' : '<a class="btn btn-primary btn-sm" href="'+url+'" target="_blank">Open PDF</a>')
++ '<a class="btn btn-outline btn-sm" href="#drive='+fileId+'">Download</a></div>';
+} catch(e){ body.innerHTML = '<div class="preview-unsupported"><p>Could not open: '+escapeHtml(e.message)+'</p></div>'; }
+}
+function keepBanner(){
+const b = DB.homepageBanner;
+if(!b){ try { localStorage.removeItem(BANNER_KEY); } catch(e){} return; }
+try { if((JSON.parse(localStorage.getItem(BANNER_KEY))||{}).id === b.fileId) return; } catch(e){}
+driveBlobUrl(b.fileId).then(src=>new Promise((ok,no)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=no; i.src=src; })).then(img=>{
+const s = Math.min(1, 1200/img.width), c = document.createElement('canvas');
+c.width = Math.round(img.width*s); c.height = Math.round(img.height*s);
+c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+localStorage.setItem(BANNER_KEY, JSON.stringify({ id:b.fileId, data:c.toDataURL('image/jpeg',0.8) }));
+}).catch(()=>{});
+}
+function savedBanner(){ try { return (JSON.parse(localStorage.getItem(BANNER_KEY))||{}).data || ''; } catch(e){ return ''; } }
+function renderSavedBar(){
+let bar = document.getElementById('saved-bar');
+if(!staleSince || !hasPassedGate()){ if(bar) bar.remove(); return; }
+if(!bar){ bar = document.createElement('div'); bar.id = 'saved-bar'; document.getElementById('topbar-root').after(bar); }
+const when = new Date(staleSince).toLocaleString('en-IN', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' });
+bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:8px 14px;background:#fff4d6;color:#5c4300;font-size:13px;font-weight:600;';
+bar.innerHTML = '<span>Saved copy from '+escapeHtml(when)+(accessToken?'':' \u00b7 view only')+'</span>'
++ '<button class="btn btn-primary btn-sm" id="saved-bar-btn">'+(accessToken?'Try again':'Sign in')+'</button>';
+document.getElementById('saved-bar-btn').onclick = accessToken
+? async ()=>{ try { await loadDb(); } catch(e){ toast(e.message,'error'); } renderTopbar(); renderRoute(); }
+: login;
+}
+function offerSignInAgain(){
+const foot = document.getElementById('modal-footer');
+if(!foot || document.getElementById('modal-overlay').style.display==='none' || document.getElementById('modal-relogin')) return;
+const b = document.createElement('button');
+b.type='button'; b.id='modal-relogin'; b.className='btn btn-primary'; b.textContent='Sign in again'; b.onclick=login;
+foot.prepend(b);
+}
+function todayIso(){ const d=new Date(), p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
 
 /* ============================================================
    Auth
@@ -855,17 +1040,27 @@ function initAuth(){
       try {
         const info = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers:{Authorization:'Bearer '+accessToken} }).then(r=>r.json());
         currentUserEmail = info.email;
-        const allowList = [...CONFIG.ADMIN_EMAILS, ...CONFIG.OPERATOR_EMAILS, ...(DB.accessList||[]).map(a=>a.email)];
-        if(allowList.length && !allowList.includes(currentUserEmail)){
+        const isListed = ()=>[...CONFIG.ADMIN_EMAILS, ...CONFIG.OPERATOR_EMAILS, ...((DB&&DB.accessList)||[]).map(a=>a.email)].includes(currentUserEmail);
+        const refuse = ()=>{
           toast('This Google account is not on the access list for this portal.', 'error');
           accessToken = null; currentUserEmail = null; tokenExpiresAt = 0;
-          clearAuthStorage();
-        } else {
-          localStorage.setItem('emdPortalHint', currentUserEmail); toast('Signed in as '+currentUserEmail, 'success');
-          saveAuthToStorage();
+          clearAuthStorage(); clearCache(); localStorage.removeItem('emdPortalHint');
+          DB = normalizeDb(emptyDb()); baseJson = null; baseRev = null; staleSince = null;
+        };
+        const accept = ()=>{ localStorage.setItem('emdPortalHint', currentUserEmail); saveAuthToStorage(); toast('Signed in as '+currentUserEmail, 'success'); };
+        // signing in again in the middle of a form: keep the form and the screen as they are
+        if(isUserEditing() && baseJson!==null){
+          if(isListed()){ accept(); const b=document.getElementById('modal-relogin'); if(b) b.remove(); toast('Now press Save again.'); }
+          else refuse();
+          renderTopbar(); return;
         }
-      } catch(e){ console.warn(e); }
-      try { await loadDb(); } catch(e){ toast('Could not refresh portal data: '+e.message, 'error'); }
+        saveAuthToStorage();
+        await loadDb();
+        if(isListed()) accept(); else refuse();
+      } catch(e){
+        console.warn(e);
+        renderTopbar(); showLoadError(e); return;
+      }
       renderTopbar();
       renderRoute();
     }
@@ -890,17 +1085,17 @@ function isOperator(){
   return Boolean(entry); // an access-list entry of either role grants at least operator-level access
 }
 
-function login(){
+function login(forceChoose){
   if(!tokenClient){ toast('Still loading Google sign-in, try again in a second.', 'error'); return; }
-  tokenClient.requestAccessToken({ prompt: '', login_hint: localStorage.getItem('emdPortalHint') || '' });
+  if(forceChoose===true) tokenClient.requestAccessToken({ prompt: 'select_account' });
+  else tokenClient.requestAccessToken({ prompt: '', login_hint: localStorage.getItem('emdPortalHint') || '' });
 }
 
 async function logout(){
   localStorage.removeItem('emdPortalHint');
   accessToken = null; currentUserEmail = null; tokenExpiresAt = 0;
   clearAuthStorage();
-  guestModeChosen = false;
-  clearGuestModeStorage();
+  clearCache(); fileCache.clear(); urlCache.clear();
   toast('Logged out.', 'success');
   try { await loadDb(); } catch(e){ toast('Could not refresh portal data: '+e.message, 'error'); }
   renderTopbar();
@@ -936,6 +1131,7 @@ function renderTopbar(){
 
   const loginBtn = document.getElementById('login-btn');
   if(loginBtn) loginBtn.addEventListener('click', login);
+  renderSavedBar();
   const logoutBtn = document.getElementById('logout-btn');
   if(logoutBtn) logoutBtn.addEventListener('click', logout);
 }
@@ -970,7 +1166,7 @@ function openPreviewModal(opts){
   } else if(opts.kind === 'drive-image'){
     body.innerHTML = '<img src="'+opts.url+'" alt="'+escapeHtml(opts.title||'')+'" class="preview-image">';
   } else if(opts.kind === 'drive-pdf'){
-    body.innerHTML = '<iframe src="'+opts.previewUrl+'" class="preview-frame" title="'+escapeHtml(opts.title||'')+'"></iframe>';
+    showDrivePdf(body, driveIdOf(opts.previewUrl), opts.title);
   } else {
     body.innerHTML = '<div class="preview-unsupported"><p>Preview isn\'t available for this file type.</p>'
       + '<a class="btn btn-primary btn-sm" href="'+opts.downloadUrl+'" target="_blank" rel="noopener">Download instead</a></div>';
@@ -1368,8 +1564,8 @@ async function runAiSearch(question){
 
 function renderGateScreen(){
   const app = document.getElementById('app');
-  const banner = DB.homepageBanner;
-  const bannerHtml = banner ? '<div class="homepage-banner"><img src="'+driveViewUrl(banner.fileId)+'" alt=""></div>' : '';
+  const banner = savedBanner();
+  const bannerHtml = banner ? '<div class="homepage-banner"><img src="'+banner+'" alt=""></div>' : '';
 
   app.innerHTML =
     bannerHtml
@@ -1377,19 +1573,12 @@ function renderGateScreen(){
     + '<h1 class="gate-title">EMD Electrical Maintenance</h1>'
     + '<div class="gate-actions">'
     + '<button class="btn btn-primary" id="gate-signin-btn">Sign in with Google</button>'
-    + '<button class="btn btn-outline" id="gate-guest-btn">Continue as Guest</button>'
     + '</div>'
     + '</div></div>'
     + '<div class="safety-banner"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 2L2 7v6c0 5 4.2 8.7 10 9 5.8-.3 10-4 10-9V7l-10-5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 8v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="16" r="1" fill="currentColor"/></svg>'
     + '<span><strong>Safety first:</strong> PPE is your last line of defense&mdash;never skip it.</span></div>';
 
   document.getElementById('gate-signin-btn').addEventListener('click', login);
-  document.getElementById('gate-guest-btn').addEventListener('click', ()=>{
-    guestModeChosen = true;
-    saveGuestModeToStorage();
-    renderTopbar();
-    renderRoute();
-  });
 }
 
 function renderAllStationsPage(){
@@ -1712,7 +1901,7 @@ async function openEarthPitDirectoryReportModal(year){
 }
 
 /* ============================================================
-   DASHBOARD (open to everyone, including Guests)
+   DASHBOARD (open to everyone signed in)
    Charts are scoped to equipment-level breakdown and PM data --
    Vibration and Earth Pit don't compress well into trend charts
    and are left to their own dedicated views. Station-level
@@ -1987,7 +2176,7 @@ async function buildDashboardSummaryReportPdf(year, stationId){
   let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'Dashboard Summary Report', [
     'Year: '+(year||'All time'),
     'Station: '+(station?station.name:'All Stations'),
-    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+    'Generated on: '+formatDateDMY(todayIso())
   ]);
 
   y = pdfSectionTitle(doc, margin, pageW, pageH, y, 'Summary Statistics');
@@ -2064,7 +2253,7 @@ async function buildPmKpaReportPdf(stationId, fromDate, toDate){
     'Period: '+centralReportDateRangeLabel(fromDate, toDate),
     'Station: '+(station?station.name:'All Stations'),
     'Total Records: '+records.length,
-    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+    'Generated on: '+formatDateDMY(todayIso())
   ]);
 
   y = pdfZebraTable(doc, margin, pageW, pageH, y,
@@ -2127,7 +2316,7 @@ async function buildBreakdownKpaReportPdf(stationId, fromDate, toDate){
     'Period: '+centralReportDateRangeLabel(fromDate, toDate),
     'Station: '+(station?station.name:'All Stations'),
     'Total Records: '+records.length,
-    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+    'Generated on: '+formatDateDMY(todayIso())
   ]);
 
   y = pdfZebraTable(doc, margin, pageW, pageH, y,
@@ -2236,7 +2425,7 @@ async function buildVibrationKpaReportPdf(stationId, fromDate, toDate){
     'Period: '+centralReportDateRangeLabel(fromDate, toDate),
     'Station: '+(station?station.name:'All Stations'),
     'Total Records: '+records.length,
-    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+    'Generated on: '+formatDateDMY(todayIso())
   ]);
 
   if(records.length===0){
@@ -2297,7 +2486,7 @@ async function buildUpsTechReportPdf(stationId){
   let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'UPS Technical Data Report', [
     'Station: '+(station?station.name:'All Stations'),
     'Total UPS Installations: '+installs.length,
-    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+    'Generated on: '+formatDateDMY(todayIso())
   ]);
 
   y = pdfZebraTable(doc, margin, pageW, pageH, y,
@@ -2350,7 +2539,7 @@ async function buildGloveStatusReportPdf(stationId){
   let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'PPE / Hand Glove Testing Report', [
     'Station: '+(station?station.name:'All Stations'),
     'Total Hand Gloves: '+gloves.length,
-    'Generated on: '+formatDateDMY(new Date().toISOString().slice(0,10))
+    'Generated on: '+formatDateDMY(todayIso())
   ]);
 
   y = pdfZebraTable(doc, margin, pageW, pageH, y,
@@ -2495,7 +2684,7 @@ function openBannerUploadModal(){
     existing ? 'Replace Homepage Banner' : 'Add Homepage Banner',
     '<div id="modal-form-error"></div>'
     + '<div class="field"><label>Image (JPG, JPEG, PNG)</label><input type="file" id="banner-file-input" accept=".jpg,.jpeg,.png"></div>'
-    + '<div class="helper-text">Shown at the top of the sign-in/guest gate screen, before anyone enters the portal. If no image is set, this space stays hidden entirely.</div>',
+    + '<div class="helper-text">Shown at the top of the sign-in screen, before anyone enters the portal. If no image is set, this space stays hidden entirely.</div>',
     '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">'+(existing?'Replace':'Upload')+'</button>'
   );
   document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
@@ -2886,7 +3075,7 @@ function openEquipmentModal(stationId, equipmentId, defaultTier){
         if(item.runningMode==='VFD Scheme' && runningMode!=='VFD Scheme'){
           const np = DB.nameplates[item.id];
           const active = np && np.vfdHistory && np.vfdHistory.find(v=>!v.endDate);
-          if(active) active.endDate = new Date().toISOString().slice(0,10);
+          if(active) active.endDate = todayIso();
         }
         item.name = name; item.category = category; item.runningMode = runningMode; item.tier = tier;
         item.ancillaryType = isAncillary ? ancillaryType : '';
@@ -3239,7 +3428,7 @@ function renderVfdSection(equipmentId){
 }
 
 function openVfdModal(equipmentId, existing){
-  const defaultStartDate = existing ? (existing.startDate || new Date().toISOString().slice(0,10)) : new Date().toISOString().slice(0,10);
+  const defaultStartDate = existing ? (existing.startDate || todayIso()) : todayIso();
   openModal(
     existing ? 'Edit VFD Details' : 'Enter New VFD Details',
     '<div id="modal-form-error"></div>'
@@ -3290,7 +3479,7 @@ function openVfdReactivateModal(equipmentId, archived){
       const errBox = document.getElementById('modal-form-error');
       try {
         v.endDate = null;
-        v.startDate = new Date().toISOString().slice(0,10);
+        v.startDate = todayIso();
         await saveDb();
         closeModal();
         toast('VFD reactivated.', 'success');
@@ -5017,7 +5206,7 @@ function panel_wireSafetyDocButtons(docs){
         openPreviewModal({ kind:'drive-image', url:driveViewUrl(d.fileId), title:d.title });
       } else {
         // PDFs open in a new browser tab rather than the embedded preview modal, per spec.
-        window.open(drivePdfPreviewUrl(d.fileId), '_blank', 'noopener');
+        openPreviewModal({ kind:'drive-pdf', previewUrl:drivePdfPreviewUrl(d.fileId), title:d.title });
       }
     });
   });
@@ -7354,7 +7543,10 @@ function compressImageToTarget(file, targetBytes, maxDim){
   });
 }
 
-function loadImageAsDataUrl(url){
+async function loadImageAsDataUrl(url){
+  if(driveIdOf(url)){
+    try { url = await driveBlobUrl(driveIdOf(url)); } catch(e){ return null; }
+  }
   return new Promise((resolve)=>{
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -7615,7 +7807,7 @@ function renderAdminSettingsPage(){
   app.innerHTML =
     '<div class="breadcrumb"><a href="#/">Home</a><span class="sep">/</span><span class="current">Admin Settings</span></div>'
     + '<div class="page-header"><div><div class="page-eyebrow">Admin</div><h1>Admin Settings</h1>'
-    + '<div class="page-subtitle">Manage who can sign in, and the sign-in/guest gate screen banner.</div></div></div>'
+    + '<div class="page-subtitle">Manage who can sign in, and the sign-in screen banner.</div></div></div>'
     + '<div class="safety-banner" style="border-left-color:#3d6fa8;"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="16" r="1" fill="currentColor"/></svg>'
     + '<span>Adding someone here only grants them access <strong>inside this app</strong>.</span></div>'
     + '<div class="page-header" style="margin-bottom:14px;"><div><h1 style="font-size:19px;">Access Management</h1></div></div>'
@@ -7811,11 +8003,13 @@ function startAutoRefresh(){
   pollTimer = setInterval(async ()=>{
     if(isUserEditing()) return; // don't disrupt someone mid-form
     try {
+      if(accessToken && Date.now() > tokenExpiresAt){ accessToken = null; currentUserEmail = null; clearAuthStorage(); await loadDb(); renderTopbar(); renderRoute(); return; }
+      if(!accessToken) return;
+      if(!staleSince && await fetchRev() === baseRev) return; // nothing changed: nothing to download
       const before = JSON.stringify(DB);
-      const fresh = await fetchAndNormalizeDb(false); // no retries here -- a missed cycle just tries again next time
-      if(isUserEditing()) return; // a form was opened while this fetch was in flight -- discard it entirely
-      if(JSON.stringify(fresh) !== before){
-        DB = fresh;
+      await loadDb();
+      renderSavedBar();
+      if(!isUserEditing() && JSON.stringify(DB) !== before){
         const scrollY = window.scrollY;
         renderRoute();
         window.scrollTo(0, scrollY);
@@ -7824,21 +8018,30 @@ function startAutoRefresh(){
   }, 300000);
 }
 
+function showLoadError(e){
+  document.getElementById('app').innerHTML = '<div class="empty-state"><h3>Could not load portal data</h3><p>'+escapeHtml(e.message)+'</p>'
+    + '<div style="display:flex; gap:10px; justify-content:center; margin-top:12px;">'
+    + '<button class="btn btn-primary btn-sm" id="err-signin-btn">Sign in</button>'
+    + '<button class="btn btn-outline btn-sm" id="boot-retry-btn">Try again</button></div></div>';
+  document.getElementById('err-signin-btn').addEventListener('click', ()=>login(Boolean(e.noAccess)));
+  document.getElementById('boot-retry-btn').addEventListener('click', boot);
+}
+
 async function boot(){
   loadAuthFromStorage();
-  loadGuestModeFromStorage();
+  DB = normalizeDb(emptyDb());
   renderTopbar();
   renderFooter();
-  initAuth();
+  if(!tokenClient) initAuth();
   if(!CONFIG.DB_FILE_ID){ renderSetupScreen(); return; }
   try {
     await loadDb();
+    renderTopbar();
     renderRoute();
     startAutoRefresh();
   } catch(e){
-    document.getElementById('app').innerHTML = '<div class="empty-state"><h3>Could not load portal data</h3><p>'+escapeHtml(e.message)+'</p><button class="btn btn-primary btn-sm" id="boot-retry-btn" style="margin-top:12px;">Try again</button></div>';
-    const retryBtn = document.getElementById('boot-retry-btn');
-    if(retryBtn) retryBtn.addEventListener('click', boot);
+    renderTopbar(); showLoadError(e);
+    startAutoRefresh();
   }
 }
 boot();
@@ -8029,7 +8232,7 @@ function emdVibName(equipmentId, from, to, onlyId){
 function emdCentralName(type, opts){
   const label={'dashboard-summary':'Dashboard Summary','pm-kpa':'PM Summary','breakdown-kpa':'Breakdown Summary','vibration-kpa':'Vibration Summary','ups-tech':'UPS Technical Data','glove-status':'Hand Glove Testing'}[type]||'Report';
   const st=DB.stations.find(s=>s.id===opts.stationId);
-  const today=formatDateDMY(new Date().toISOString().slice(0,10));
+  const today=formatDateDMY(todayIso());
   let period=opts.year||today;
   if(opts.fromDate) period=formatDateDMY(opts.fromDate)+' to '+(formatDateDMY(opts.toDate)||today);
   else if(opts.toDate) period='up to '+formatDateDMY(opts.toDate);
