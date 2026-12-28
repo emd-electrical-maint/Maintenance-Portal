@@ -1077,7 +1077,7 @@ function isOperator(){
   const hasAnyConfig = CONFIG.ADMIN_EMAILS.length || CONFIG.OPERATOR_EMAILS.length || (DB.accessList && DB.accessList.length);
   if(!hasAnyConfig) return true;
   const entry = DB.accessList && DB.accessList.find(a=>a.email===currentUserEmail);
-  return Boolean(entry); // an access-list entry of either role grants at least operator-level access
+  return Boolean(entry && entry.role!=='viewer'); // viewers can only look
 }
 
 function login(forceChoose){
@@ -7787,7 +7787,7 @@ function renderAdminSettingsPage(){
 
   const managedRows = accessList.map(a=>
     '<tr><td>'+escapeHtml(a.email)+'</td>'
-    + '<td><span class="flag" style="padding:2px 10px; border-radius:20px; font-weight:600; background:'+(a.role==='admin'?'#fdf6ea; color:var(--color-accent-dark)':'#eef4f0; color:var(--color-success)')+';">'+(a.role==='admin'?'Admin':'Operator')+'</span></td>'
+    + '<td><span class="flag" style="padding:2px 10px; border-radius:20px; font-weight:600; background:'+(a.role==='admin'?'#fdf6ea; color:var(--color-accent-dark)':'#eef4f0; color:var(--color-success)')+';">'+(a.role==='admin'?'Admin':a.role==='viewer'?'Viewer':'Operator')+'</span></td>'
     + '<td class="row-actions"><button class="btn btn-danger btn-sm" data-remove-access="'+escapeHtml(a.email)+'">Remove</button></td></tr>'
   ).join('');
 
@@ -7882,8 +7882,8 @@ function openAddAccessModal(){
     'Add Person',
     '<div id="modal-form-error"></div>'
     + '<div class="field"><label>Google account email</label><input type="email" id="access-email-input" placeholder="name@gmail.com"></div>'
-    + '<div class="field"><label>Role</label><select id="access-role-input"><option value="operator">Operator &mdash; can add/edit transactional data (Vibration, Earth Pit, Breakdowns, PM), no deletes</option><option value="admin">Admin &mdash; full access, including deletes and master data</option></select></div>'
-    + '<p class="helper-text">Remember: this person also needs to be added as a Test user in Google Cloud Console before they can sign in.</p>',
+    + '<div class="field"><label>Role</label><select id="access-role-input"><option value="operator">Operator &mdash; can add/edit transactional data (Vibration, Earth Pit, Breakdowns, PM), no deletes</option><option value="admin">Admin &mdash; full access, including deletes and master data</option><option value="viewer">Viewer &mdash; view only</option></select></div>'
+    + '<p class="helper-text">Also share the portal folder in Google Drive with this email: Editor for Operator or Admin, Viewer for Viewer.</p>',
     '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Add</button>'
   );
   document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
