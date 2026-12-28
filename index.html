@@ -1121,6 +1121,8 @@ function renderTopbar(){
         ? '<a href="#/admin-settings" class="btn btn-topbar" style="text-decoration:none;">Admin Settings</a><div class="admin-pill"><span class="status-dot"></span><span>Admin: '+escapeHtml(currentUserEmail||'')+'</span></div><button class="btn btn-topbar" id="logout-btn">Log out</button>'
         : isOperator()
           ? '<div class="admin-pill"><span class="status-dot"></span><span>Operator: '+escapeHtml(currentUserEmail||'')+'</span></div><button class="btn btn-topbar" id="logout-btn">Log out</button>'
+          : accessToken
+          ? '<div class="admin-pill"><span class="status-dot"></span><span>Viewer: '+escapeHtml(currentUserEmail||'')+'</span></div><button class="btn btn-topbar" id="logout-btn">Log out</button>'
           : '<button class="btn btn-topbar" id="login-btn">Sign in</button>')
     + '</div></div>';
 
