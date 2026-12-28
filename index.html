@@ -745,13 +745,8 @@ function arrayBufferToBase64(buffer){
   return btoa(binary);
 }
 
-async function driveSetPublicReadable(fileId){
-  return driveFetchAuthed(DRIVE_FILES_URL+'/'+fileId+'/permissions', {
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ role:'reader', type:'anyone' })
-  });
-}
+// Public link sharing is off: files are read through each user's own sign-in.
+async function driveSetPublicReadable(fileId){}
 
 /* ============================================================
    Data load / save: signed-in reads, saved copy, safe saving
