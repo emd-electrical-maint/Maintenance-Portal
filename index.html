@@ -1578,7 +1578,7 @@ function renderEarthPitDirectoryPage(){
     const statusHeaderCells = EARTHPIT_STATUS_FIELDS.map(f=>'<th>'+f.label+'</th>').join('');
     container.innerHTML = stationIds.map(sid=>{
       const station = DB.stations.find(s=>s.id===sid);
-      const rows = byStation[sid].sort((a,b)=>(a.testingDate||'').localeCompare(b.testingDate||'')).map(r=>{
+      const rows = byStation[sid].sort((a,b)=>(b.testingDate||'').localeCompare(a.testingDate||'')).map(r=>{
         const statusCells = EARTHPIT_STATUS_FIELDS.map(f=>'<td>'+escapeHtml(r[f.key]||'OK')+'</td>').join('');
         return '<tr><td class="mono">'+escapeHtml(r.sNo||'\u2014')+'</td><td>'+escapeHtml(r.pitNo||'\u2014')+'</td>'
           + '<td class="mono">'+escapeHtml(r.resistanceValue||'\u2014')+'</td>'
@@ -1645,7 +1645,7 @@ async function buildEarthPitDirectoryReportPdf(year){
     doc.line(margin, y, pageW-margin, y);
     y += 10;
     doc.setFont('helvetica','normal'); doc.setFontSize(8);
-    byStation[sid].sort((a,b)=>(a.testingDate||'').localeCompare(b.testingDate||'')).forEach(r=>{
+    byStation[sid].sort((a,b)=>(b.testingDate||'').localeCompare(a.testingDate||'')).forEach(r=>{
       ensureSpace(14);
       const notOk = EARTHPIT_STATUS_FIELDS.filter(f=>(r[f.key]||'OK')==='Not OK').map(f=>f.label);
       const statusText = notOk.length ? notOk.join(', ')+' - Not OK' : 'All OK';
@@ -1671,7 +1671,7 @@ async function buildEarthPitDirectoryReportPdf(year){
 }
 
 async function openEarthPitDirectoryReportModal(year){
-  const fileNameBase = 'Earth_Pit_Directory_Report_'+year;
+  const fileNameBase = emdName(['Earth Pit Directory','All Stations',year]);
 
   openModal(
     'Earth Pit Directory Report',
@@ -1699,7 +1699,7 @@ async function openEarthPitDirectoryReportModal(year){
       const totalPages = doc.internal.getNumberOfPages();
       statusEl.textContent = 'Page 1 / '+totalPages;
       previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
-      downloadBtn.disabled = false;
+      downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
         a.href = currentBlobUrl; a.download = fileNameBase+'.pdf';
@@ -2044,7 +2044,7 @@ async function buildPmKpaReportPdf(stationId, fromDate, toDate){
   }
   if(fromDate) records = records.filter(r=>(r.date||'')>=fromDate);
   if(toDate) records = records.filter(r=>(r.date||'')<=toDate);
-  records.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  records.sort(emdLatest);
 
   const rows = records.map(r=>{
     const eq = DB.equipment.find(e=>e.id===r.equipmentId);
@@ -2102,7 +2102,7 @@ async function buildBreakdownKpaReportPdf(stationId, fromDate, toDate){
   const recDate = r => r.formType==='v2' ? (r.breakdownDate||'') : (r.date||'');
   if(fromDate) records = records.filter(r=>recDate(r)>=fromDate);
   if(toDate) records = records.filter(r=>recDate(r)<=toDate);
-  records.sort((a,b)=>recDate(a).localeCompare(recDate(b)));
+  records.sort((a,b)=>recDate(b).localeCompare(recDate(a)));
 
   const rows = records.map(r=>{
     const eq = DB.equipment.find(e=>e.id===r.equipmentId);
@@ -2155,7 +2155,8 @@ function pdfVibrationRecordBlock(doc, margin, pageW, pageH, y, rec){
   const tableW = pageW - margin*2;
   const remarksBodyLines = doc.splitTextToSize(rec.remarks || '\u2014', tableW - 50);
   const estHeaderHeight = 32;
-  const estTableHeight = 18 + VIB_BEARINGS.length*16;
+  const bolts = emdHasBolts(rec.bolts);
+  const estTableHeight = bolts ? 92 : 18 + VIB_BEARINGS.length*16;
   const estRemarksHeight = Math.max(14, remarksBodyLines.length*11 + 6);
   const estDividerGap = 20;
   const totalEst = estHeaderHeight + 6 + estTableHeight + 4 + estRemarksHeight + estDividerGap;
@@ -2183,15 +2184,17 @@ function pdfVibrationRecordBlock(doc, margin, pageW, pageH, y, rec){
       a: (rd.A!==undefined && rd.A!=='') ? String(rd.A) : '\u2014'
     };
   });
-  y = pdfZebraTable(doc, margin, pageW, pageH, y,
+  const fullW = tableW, tableTop = y;
+  y = pdfZebraTable(doc, margin, bolts ? margin*2+fullW*0.5 : pageW, pageH, y,
     [
       {label:'Bearing', key:'bearing', width:tableW*0.15},
       {label:'H (mm/s)', key:'h', width:tableW*0.2833},
       {label:'V (mm/s)', key:'v', width:tableW*0.2833},
       {label:'A (mm/s)', key:'a', width:tableW*0.2834}
-    ],
+    ].map(c=>bolts ? Object.assign(c,{width:c.width*0.5}) : c),
     rows
   );
+  if(bolts){ emdBoltPdf(doc, margin+fullW*0.5+10, tableTop, rec.equipmentId, rec.bolts); y = Math.max(y, tableTop+84); }
   y += 4;
 
   // Remarks: shown once per record, never per bearing.
@@ -2227,7 +2230,7 @@ async function buildVibrationKpaReportPdf(stationId, fromDate, toDate){
   }
   if(fromDate) records = records.filter(r=>(r.date||'')>=fromDate);
   if(toDate) records = records.filter(r=>(r.date||'')<=toDate);
-  records.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  records.sort(emdLatest);
 
   let y = pdfCentralReportHeader(doc, margin, pageW, margin, 'Vibration Records Report', [
     'Period: '+centralReportDateRangeLabel(fromDate, toDate),
@@ -2250,7 +2253,9 @@ async function buildVibrationKpaReportPdf(stationId, fromDate, toDate){
         dateLabel: formatDateDMY(r.date),
         modeLabel: r.modeOfOperation || '\u2014',
         readings: r.readings,
-        remarks: r.remarks
+        remarks: r.remarks,
+        bolts: r.bolts,
+        equipmentId: r.equipmentId
       });
     });
   }
@@ -2436,7 +2441,7 @@ function openCentralReportModal(){
 
 async function openCentralReportPreviewModal(type, opts){
   const typeInfo = CENTRAL_REPORT_TYPES.find(t=>t.value===type);
-  const fileNameBase = 'EMD_'+(typeInfo?typeInfo.label.replace(/[^a-z0-9]+/gi,'_'):'Report')+'_'+new Date().toISOString().slice(0,10);
+  const fileNameBase = emdCentralName(type, opts);
 
   openModal(
     typeInfo ? typeInfo.label+' Report' : 'Report',
@@ -2472,7 +2477,7 @@ async function openCentralReportPreviewModal(type, opts){
       const totalPages = doc.internal.getNumberOfPages();
       statusEl.textContent = 'Page 1 / '+totalPages;
       previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:74vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
-      downloadBtn.disabled = false;
+      downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
         a.href = currentBlobUrl; a.download = fileNameBase+'.pdf';
@@ -3421,7 +3426,7 @@ function renderVibration(equipmentId){
   const panel = document.getElementById('panel-vibration');
   const admin = isAdmin();
   const operator = isOperator();
-  const records = DB.vibrationRecords.filter(r=>r.equipmentId===equipmentId).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const records = DB.vibrationRecords.filter(r=>r.equipmentId===equipmentId).sort(emdLatest);
 
   const cards = records.map(r=>{
     const readings = r.readings || {};
@@ -3435,6 +3440,7 @@ function renderVibration(equipmentId){
       + '<div class="spec-sheet-header">'
       + '<span>'+formatDate(r.date)+' &middot; '+escapeHtml(r.modeOfOperation||'\u2014')+(r.shopRefNo?' &middot; Shop Ref: '+escapeHtml(r.shopRefNo):'')+'</span>'
       + '<div style="display:flex; gap:8px;">'
+      + '<button class="btn btn-ghost-light btn-sm" data-vib-report="'+r.id+'">Report</button>'
       + (operator ? '<button class="btn btn-ghost-light btn-sm" data-vib-edit="'+r.id+'">Edit</button>' : '')
       + (admin ? '<button class="btn btn-ghost-light btn-sm" data-vib-delete="'+r.id+'">Delete</button>' : '')
       + '</div>'
@@ -3442,6 +3448,7 @@ function renderVibration(equipmentId){
       + '<table class="data-table mobile-card-table" style="border:none; border-radius:0; box-shadow:none;">'
       + '<thead><tr><th>Bearing</th><th>H (mm/s)</th><th>V (mm/s)</th><th>A (mm/s)</th></tr></thead>'
       + '<tbody>'+bodyRows+'</tbody></table>'
+      + emdBoltView(equipmentId, r)
       + '<div class="spec-cell notes-cell" style="padding:12px 16px;"><div class="spec-label">Remarks</div><div class="spec-value '+(r.remarks?'':'empty')+'" style="font-family:var(--font-body); font-weight:400;">'+(r.remarks?escapeHtml(r.remarks):'No remarks entered')+'</div></div>'
       + '</div>';
   }).join('');
@@ -3459,6 +3466,7 @@ function renderVibration(equipmentId){
 
   const vibReportBtn = document.getElementById('vib-report-btn');
   if(vibReportBtn) vibReportBtn.addEventListener('click', ()=>openVibrationReportRangeModal(equipmentId));
+  panel.querySelectorAll('[data-vib-report]').forEach(btn=>btn.addEventListener('click', ()=>openVibrationReportModal(equipmentId,'','',btn.dataset.vibReport)));
 
   if(operator){
     document.getElementById('add-vib-btn').addEventListener('click', ()=>openVibrationModal(equipmentId));
@@ -3488,6 +3496,7 @@ function openVibrationModal(equipmentId, record){
     + '<div class="field"><label>Mode of Operation</label><select id="rf-mode"><option value="" disabled '+(!record?'selected':'')+'>Select mode&hellip;</option>'+modeOptions+'</select></div></div>'
     + '<div class="field"><label>Shop Reference No. (optional &mdash; helps identify which motor this reading is from, if it has since been replaced)</label><input type="text" id="rf-shopref" value="'+escapeHtml(record?record.shopRefNo||'':'')+'" placeholder="e.g. motor shop ref / serial no."></div>'
     + '<div class="field"><label>Vibration readings (mm/s)</label><table class="data-table mobile-card-table"><thead><tr><th>Bearing</th><th>H (mm/s)</th><th>V (mm/s)</th><th>A (mm/s)</th></tr></thead><tbody>'+bearingRows+'</tbody></table></div>'
+    + emdBoltForm(equipmentId, record)
     + '<div class="field"><label>Remarks (optional)</label><textarea id="rf-remarks">'+escapeHtml(record?record.remarks:'')+'</textarea></div>',
     '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Save</button>'
   );
@@ -3503,11 +3512,12 @@ function openVibrationModal(equipmentId, record){
     VIB_BEARINGS.forEach(b=>{ newReadings[b] = {}; VIB_AXES.forEach(axis=>{ newReadings[b][axis] = document.getElementById('rf-'+b+'-'+axis).value; }); });
     const remarks = document.getElementById('rf-remarks').value.trim();
     const shopRefNo = document.getElementById('rf-shopref').value.trim();
+    const bolts = emdBoltRead();
     try {
       const eqForLog = DB.equipment.find(e=>e.id===equipmentId);
-      if(record){ record.date=date; record.modeOfOperation=modeOfOperation; record.readings=newReadings; record.remarks=remarks; record.shopRefNo=shopRefNo; logActivity('edited', 'Vibration Record', eqForLog?eqForLog.name:'Equipment', '#/equipment/'+encodeURIComponent(equipmentId)+'/tab/vibration'); }
+      if(record){ record.date=date; record.modeOfOperation=modeOfOperation; record.readings=newReadings; record.remarks=remarks; record.shopRefNo=shopRefNo; if(bolts) record.bolts=bolts; else delete record.bolts; logActivity('edited', 'Vibration Record', eqForLog?eqForLog.name:'Equipment', '#/equipment/'+encodeURIComponent(equipmentId)+'/tab/vibration'); }
       else {
-        DB.vibrationRecords.push({ id: nextId('vib'), equipmentId, date, modeOfOperation, readings: newReadings, remarks, shopRefNo, recordedBy: currentUserEmail||'admin', createdAt: new Date().toISOString() });
+        DB.vibrationRecords.push({ id: nextId('vib'), equipmentId, date, modeOfOperation, readings: newReadings, remarks, shopRefNo, ...(bolts?{bolts}:{}), recordedBy: currentUserEmail||'admin', createdAt: new Date().toISOString() });
         logActivity('added', 'Vibration Record', eqForLog?eqForLog.name:'Equipment', '#/equipment/'+encodeURIComponent(equipmentId)+'/tab/vibration');
       }
       await saveDb();
@@ -3552,7 +3562,7 @@ function openVibrationReportRangeModal(equipmentId){
   });
 }
 
-async function buildVibrationReportPdf(equipmentId, fromDate, toDate){
+async function buildVibrationReportPdf(equipmentId, fromDate, toDate, onlyId){
   await ensureJsPDFLoaded();
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit:'pt', format:'a4' });
@@ -3565,8 +3575,8 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate){
   const station = equipmentItem ? DB.stations.find(s=>s.id===equipmentItem.stationId) : null;
   const records = DB.vibrationRecords
     .filter(r=>r.equipmentId===equipmentId)
-    .filter(r=>(!fromDate || r.date>=fromDate) && (!toDate || r.date<=toDate))
-    .sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+    .filter(r=>(!fromDate || r.date>=fromDate) && (!toDate || r.date<=toDate) && (!onlyId || r.id===onlyId))
+    .sort(emdLatest);
 
   const ensureSpace = (needed)=>{ if(y + needed > pageH - margin){ doc.addPage(); y = margin; } };
 
@@ -3581,7 +3591,7 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate){
   y += 20;
 
   const rangeLabel = (fromDate||toDate) ? (formatDateDMY(fromDate)||'Start')+' to '+(formatDateDMY(toDate)||'Present') : 'All records on file';
-  [['Station:', station?station.name:'\u2014'], ['Equipment:', equipmentItem?equipmentItem.name:'\u2014'], ['Date Range:', rangeLabel], ['Total Records:', String(records.length)]].forEach(([label,value])=>{
+  [['Station:', station?station.name:'\u2014'], ['Equipment:', equipmentItem?equipmentItem.name:'\u2014'], ...(onlyId ? [['Date:', formatDateDMY(records[0]&&records[0].date)]] : [['Date Range:', rangeLabel], ['Total Records:', String(records.length)]])].forEach(([label,value])=>{
     const maxWidth = pageW-margin*2;
     ensureSpace(pdfFieldHeight(doc, maxWidth, value));
     y = pdfField(doc, margin, y, maxWidth, label, value);
@@ -3603,7 +3613,9 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate){
     doc.text(formatDateDMY(r.date)+'  \u00b7  '+(r.modeOfOperation||'\u2014')+(r.shopRefNo?'  \u00b7  Shop Ref: '+r.shopRefNo:''), margin, y);
     y += 16;
 
-    const colX = [margin, margin+80, margin+220, margin+360];
+    const bolts = emdHasBolts(r.bolts), colX = bolts ? [margin, margin+48, margin+108, margin+168] : [margin, margin+80, margin+220, margin+360];
+    ensureSpace(bolts?120:105);
+    const tableTop = y;
     doc.setFont('helvetica','bold'); doc.setFontSize(9);
     doc.text('Bearing', colX[0], y); doc.text('H (mm/s)', colX[1], y); doc.text('V (mm/s)', colX[2], y); doc.text('A (mm/s)', colX[3], y);
     y += 12;
@@ -3615,6 +3627,7 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate){
       VIB_AXES.forEach((axis,i)=>{ doc.text(String(row[axis]!==undefined && row[axis]!=='' ? row[axis] : '\u2014'), colX[i+1], y); });
       y += 13;
     });
+    if(bolts){ emdBoltPdf(doc, margin+250, tableTop-6, equipmentId, r.bolts); y = Math.max(y, tableTop+80); }
     if(r.remarks){
       const maxWidth = pageW-margin*2;
       ensureSpace(pdfFieldHeight(doc, maxWidth, r.remarks));
@@ -3633,9 +3646,9 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate){
   return doc;
 }
 
-async function openVibrationReportModal(equipmentId, fromDate, toDate){
+async function openVibrationReportModal(equipmentId, fromDate, toDate, onlyId){
   const equipmentItem = DB.equipment.find(e=>e.id===equipmentId);
-  const fileNameBase = 'Vibration_Report_'+(equipmentItem?equipmentItem.name.replace(/[^a-z0-9]+/gi,'_'):'Equipment');
+  const fileNameBase = emdVibName(equipmentId, fromDate, toDate, onlyId);
 
   openModal(
     'Vibration Records Report',
@@ -3656,14 +3669,14 @@ async function openVibrationReportModal(equipmentId, fromDate, toDate){
     statusEl.textContent = 'Generating report\u2026';
     downloadBtn.disabled = true;
     try {
-      const doc = await buildVibrationReportPdf(equipmentId, fromDate, toDate);
+      const doc = await buildVibrationReportPdf(equipmentId, fromDate, toDate, onlyId);
       const blob = doc.output('blob');
       if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
       currentBlobUrl = URL.createObjectURL(blob);
       const totalPages = doc.internal.getNumberOfPages();
       statusEl.textContent = 'Page 1 / '+totalPages;
       previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
-      downloadBtn.disabled = false;
+      downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
         a.href = currentBlobUrl; a.download = fileNameBase+'.pdf';
@@ -4735,7 +4748,7 @@ async function buildStationBreakdownV2ReportPdf(record, stationId){
 
 async function openStationBreakdownV2ReportModal(record, stationId){
   const station = DB.stations.find(s=>s.id===stationId);
-  const fileNameBase = 'Station_Breakdown_Report_'+(station?station.name.replace(/[^a-z0-9]+/gi,'_'):'Station')+'_'+record.breakdownDate;
+  const fileNameBase = emdName(['Station Breakdown',emdCode(station),formatDateDMY(record.breakdownDate)]);
 
   openModal(
     'Station Breakdown Report',
@@ -4763,7 +4776,7 @@ async function openStationBreakdownV2ReportModal(record, stationId){
       const totalPages = doc.internal.getNumberOfPages();
       statusEl.textContent = 'Page 1 / '+totalPages;
       previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
-      downloadBtn.disabled = false;
+      downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
         a.href = currentBlobUrl; a.download = fileNameBase+'.pdf';
@@ -6245,7 +6258,7 @@ async function buildModificationReportPdf(record){
 }
 
 async function openModificationReportModal(record){
-  const fileNameBase = 'Engineering_Modification_'+record.modId;
+  const fileNameBase = emdModName(record);
 
   openModal(
     'Engineering Modification Report',
@@ -6273,7 +6286,7 @@ async function openModificationReportModal(record){
       const totalPages = doc.internal.getNumberOfPages();
       statusEl.textContent = 'Page 1 / '+totalPages;
       previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
-      downloadBtn.disabled = false;
+      downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
         a.href = currentBlobUrl; a.download = fileNameBase+'.pdf';
@@ -6826,7 +6839,7 @@ async function buildBreakdownV2ReportPdf(record, equipmentId){
 
 async function openBreakdownV2ReportModal(record, equipmentId){
   const equipmentItem = DB.equipment.find(e=>e.id===equipmentId);
-  const fileNameBase = 'Breakdown_Report_'+(equipmentItem?equipmentItem.name.replace(/[^a-z0-9]+/gi,'_'):'Equipment')+'_'+record.breakdownDate;
+  const fileNameBase = emdEqName('Breakdown', equipmentItem, record.breakdownDate);
 
   openModal(
     'Equipment Breakdown Report',
@@ -6854,7 +6867,7 @@ async function openBreakdownV2ReportModal(record, equipmentId){
       const totalPages = doc.internal.getNumberOfPages();
       statusEl.textContent = 'Page 1 / '+totalPages;
       previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
-      downloadBtn.disabled = false;
+      downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
         a.href = currentBlobUrl; a.download = fileNameBase+'.pdf';
@@ -7524,7 +7537,7 @@ async function buildPMReportPdf(record, equipmentId){
 
 async function openPMReportModal(record, equipmentId){
   const equipmentItem = DB.equipment.find(e=>e.id===equipmentId);
-  const fileNameBase = 'PM_Report_'+(equipmentItem?equipmentItem.name.replace(/[^a-z0-9]+/gi,'_'):'Equipment')+'_'+record.date;
+  const fileNameBase = emdEqName('PM', equipmentItem, record.date);
 
   openModal(
     'Preventive Maintenance Report',
@@ -7552,7 +7565,7 @@ async function openPMReportModal(record, equipmentId){
       const totalPages = doc.internal.getNumberOfPages();
       statusEl.textContent = 'Page 1 / '+totalPages;
       previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
-      downloadBtn.disabled = false;
+      downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
         a.href = currentBlobUrl; a.download = fileNameBase+'.pdf';
@@ -7982,6 +7995,101 @@ const home0=renderHomePage; renderHomePage=function(){ home0.apply(this,argument
 const route0=renderRoute; renderRoute=function(){ paint(); route0.apply(this,arguments); };
 paint(); decorateTopbar(); arrangeHome();
 })();
+</script>
+<style>
+.bolt-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;max-width:420px;margin:8px auto 0;text-align:center}
+.bolt-grid svg{grid-column:1/-1;width:100%;height:auto;color:var(--color-text-muted)}
+.bolt-grid label{display:block;font-size:12px;margin:0}
+.bolt-grid input{width:100%;max-width:130px;text-align:center}
+.bolt-title{font-size:13px;font-weight:600;text-align:center}
+.bolt-check{display:flex;gap:8px;align-items:center}
+.bolt-check input{width:auto}
+</style>
+<script id="emd3">
+const EMD_BOLTS=[['b1','1 (NDE)'],['b2','2 (DE)'],['b3','3 (NDE)'],['b4','4 (DE)']];
+const emdLatest=(a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||'');
+function emdName(parts){ return parts.filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g,'-'); }
+function emdCode(st){ if(!st) return ''; const t=stationTag(st.name); return DB.stations.some(x=>x.id!==st.id && stationTag(x.name)===t) ? st.name : t; }
+function emdStationOf(eq){ return eq && DB.stations.find(s=>s.id===eq.stationId); }
+function emdEqName(kind, eq, date){ return emdName([kind, eq?eq.name:'Equipment', emdCode(emdStationOf(eq)), formatDateDMY(date)]); }
+function emdModName(r){ const eq=DB.equipment.find(e=>e.id===r.equipmentId); const st=DB.stations.find(s=>s.id===r.stationId)||emdStationOf(eq); return emdName(['Engg Modification', String(r.title||r.modId||'').slice(0,40).trim(), emdCode(st), formatDateDMY(r.date)]); }
+function emdVibName(equipmentId, from, to, onlyId){
+  const eq=DB.equipment.find(e=>e.id===equipmentId);
+  const all=DB.vibrationRecords.filter(r=>r.equipmentId===equipmentId);
+  const list=all.filter(r=>onlyId ? r.id===onlyId : (!from||r.date>=from)&&(!to||r.date<=to)).sort(emdLatest);
+  const modes=[...new Set(list.map(r=>r.modeOfOperation||''))];
+  const dates=list.length ? [...new Set([list[list.length-1].date, list[0].date])].map(formatDateDMY).join(' to ') : '';
+  let extra='';
+  if(onlyId && list[0]){
+    const same=all.filter(r=>r.date===list[0].date && r.modeOfOperation===list[0].modeOfOperation).sort(emdLatest).reverse();
+    if(same.length>1) extra=list[0].shopRefNo || '('+(same.findIndex(r=>r.id===onlyId)+1)+')';
+  }
+  return emdName(['Vibration', eq?eq.name:'Equipment', emdCode(emdStationOf(eq)), modes.length===1?modes[0]:'', dates, extra]);
+}
+function emdCentralName(type, opts){
+  const label={'dashboard-summary':'Dashboard Summary','pm-kpa':'PM Summary','breakdown-kpa':'Breakdown Summary','vibration-kpa':'Vibration Summary','ups-tech':'UPS Technical Data','glove-status':'Hand Glove Testing'}[type]||'Report';
+  const st=DB.stations.find(s=>s.id===opts.stationId);
+  const today=formatDateDMY(new Date().toISOString().slice(0,10));
+  let period=opts.year||today;
+  if(opts.fromDate) period=formatDateDMY(opts.fromDate)+' to '+(formatDateDMY(opts.toDate)||today);
+  else if(opts.toDate) period='up to '+formatDateDMY(opts.toDate);
+  return emdName([label, st?emdCode(st):'All Stations', period]);
+}
+function emdShare(downloadBtn, blob, name){
+  let b=document.getElementById('emd-share');
+  const file=new File([blob], name+'.pdf', {type:'application/pdf'});
+  if(!(navigator.canShare && navigator.canShare({files:[file]}))) return;
+  if(!b){ b=document.createElement('button'); b.id='emd-share'; b.className='btn btn-primary'; b.textContent='Share'; downloadBtn.before(b); }
+  b.onclick=()=>navigator.share({files:[file]}).catch(e=>{ if(e.name!=='AbortError') toast('Could not share. Use Download instead.','error'); });
+}
+function emdHasBolts(v){ return !!v && EMD_BOLTS.some(([k])=>v[k]!==undefined && v[k]!==''); }
+function emdMotorText(equipmentId){
+  const np=DB.nameplates[equipmentId]||{};
+  return [['ratingKW','kW'],['voltage','V'],['rpm','rpm']].map(([k,u])=>{ const v=String(np[k]||'').trim(); return v && /^[\d.]+$/.test(v) ? v+' '+u : v; }).filter(Boolean).join(' | ');
+}
+function emdMotorSvg(equipmentId){
+  const bolt=(x,y,n)=>'<rect x="'+(x-11)+'" y="'+(y-11)+'" width="22" height="22" rx="3" fill="none" stroke="currentColor"/><text x="'+x+'" y="'+(y+4)+'" text-anchor="middle" font-size="12" fill="currentColor">'+n+'</text>';
+  return '<svg viewBox="0 0 300 120"><g stroke="currentColor" fill="none"><rect x="45" y="31" width="200" height="58" rx="8"/><path d="M245 56h25M245 64h25"/><rect x="270" y="38" width="12" height="44"/></g>'
+    +bolt(75,20,1)+bolt(225,20,2)+bolt(75,100,3)+bolt(225,100,4)
+    +'<g text-anchor="middle" fill="currentColor"><text x="145" y="58" font-size="13">Motor</text><text x="145" y="74" font-size="10">'+escapeHtml(emdMotorText(equipmentId))+'</text></g></svg>';
+}
+function emdBoltGrid(equipmentId, cell){
+  return '<div class="bolt-grid">'+cell(EMD_BOLTS[0])+cell(EMD_BOLTS[1])+emdMotorSvg(equipmentId)+cell(EMD_BOLTS[2])+cell(EMD_BOLTS[3])+'</div>';
+}
+function emdBoltForm(equipmentId, record){
+  const v=(record&&record.bolts)||{}, on=emdHasBolts(v);
+  return '<div class="field"><label class="bolt-check"><input type="checkbox" id="rf-bolt-on" '+(on?'checked':'')+' onchange="document.getElementById(\'rf-bolt-box\').hidden=!this.checked"> Enter foundation bolt readings</label>'
+    +'<div id="rf-bolt-box" '+(on?'':'hidden')+'><div class="bolt-title">Foundation Bolts Vibration (mm/s)</div>'
+    +emdBoltGrid(equipmentId, ([k,l])=>'<div><label for="rf-'+k+'">'+l+'</label><input type="number" step="any" inputmode="decimal" id="rf-'+k+'" value="'+escapeHtml(v[k]||'')+'"></div>')
+    +'</div></div>';
+}
+function emdBoltRead(){
+  if(!document.getElementById('rf-bolt-on').checked) return null;
+  const v={}; EMD_BOLTS.forEach(([k])=>{ v[k]=document.getElementById('rf-'+k).value; });
+  return emdHasBolts(v) ? v : null;
+}
+function emdBoltView(equipmentId, r){
+  if(!emdHasBolts(r.bolts)) return '';
+  return '<div style="padding:12px 16px"><div class="bolt-title">Foundation Bolts Vibration (mm/s)</div>'
+    +emdBoltGrid(equipmentId, ([k,l])=>'<div class="mono" style="font-size:13px">'+l+': '+escapeHtml(r.bolts[k]||'\u2014')+'</div>')+'</div>';
+}
+function emdBoltPdf(doc, x, y, equipmentId, bolts){
+  const c={align:'center'};
+  doc.setTextColor(0,0,0);
+  doc.setFont('helvetica','bold'); doc.setFontSize(9);
+  doc.text('Foundation Bolts Vibration (mm/s)', x+120, y+9, c);
+  doc.setFont('helvetica','normal'); doc.setFontSize(8.5);
+  EMD_BOLTS.forEach(([k,l],i)=>doc.text(l+': '+(bolts[k]||'\u2014'), x+(i%2?185:65), y+(i<2?22:80), c));
+  doc.setDrawColor(130,130,130); doc.setLineWidth(0.6);
+  doc.roundedRect(x+35, y+31, 180, 36, 5, 5);
+  [[65,26],[185,26],[65,67],[185,67]].forEach(([bx,by])=>doc.rect(x+bx-6, y+by, 12, 5));
+  doc.line(x+215,y+47,x+232,y+47); doc.line(x+215,y+51,x+232,y+51); doc.rect(x+232,y+39,8,20);
+  doc.setFontSize(7.5); doc.setTextColor(100,100,100);
+  const motor=emdMotorText(equipmentId);
+  doc.text('MOTOR', x+125, y+(motor?47:52), c);
+  if(motor) doc.text(doc.splitTextToSize(motor,170)[0], x+125, y+58, c);
+  doc.setTextColor(0,0,0);
+}
 </script>
 </body>
 </html>
