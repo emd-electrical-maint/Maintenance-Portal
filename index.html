@@ -2156,7 +2156,7 @@ function pdfVibrationRecordBlock(doc, margin, pageW, pageH, y, rec){
   const remarksBodyLines = doc.splitTextToSize(rec.remarks || '\u2014', tableW - 50);
   const estHeaderHeight = 32;
   const bolts = emdHasBolts(rec.bolts);
-  const estTableHeight = bolts ? 92 : 18 + VIB_BEARINGS.length*16;
+  const estTableHeight = bolts ? 132 : 18 + VIB_BEARINGS.length*16;
   const estRemarksHeight = Math.max(14, remarksBodyLines.length*11 + 6);
   const estDividerGap = 20;
   const totalEst = estHeaderHeight + 6 + estTableHeight + 4 + estRemarksHeight + estDividerGap;
@@ -2194,7 +2194,7 @@ function pdfVibrationRecordBlock(doc, margin, pageW, pageH, y, rec){
     ].map(c=>bolts ? Object.assign(c,{width:c.width*0.5}) : c),
     rows
   );
-  if(bolts){ emdBoltPdf(doc, margin+fullW*0.5+10, tableTop, rec.equipmentId, rec.bolts); y = Math.max(y, tableTop+84); }
+  if(bolts){ emdBoltPdf(doc, margin+fullW*0.5+10, tableTop, rec.equipmentId, rec.bolts); y = Math.max(y, tableTop+128); }
   y += 4;
 
   // Remarks: shown once per record, never per bearing.
@@ -3591,7 +3591,7 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate, onlyId){
   y += 20;
 
   const rangeLabel = (fromDate||toDate) ? (formatDateDMY(fromDate)||'Start')+' to '+(formatDateDMY(toDate)||'Present') : 'All records on file';
-  [['Station:', station?station.name:'\u2014'], ['Equipment:', equipmentItem?equipmentItem.name:'\u2014'], ...(onlyId ? [['Date:', formatDateDMY(records[0]&&records[0].date)]] : [['Date Range:', rangeLabel], ['Total Records:', String(records.length)]])].forEach(([label,value])=>{
+  [['Station:', station?station.name:'\u2014'], ['Equipment:', equipmentItem?equipmentItem.name:'\u2014'], ...(onlyId ? [] : [['Date Range:', rangeLabel], ['Total Records:', String(records.length)]])].forEach(([label,value])=>{
     const maxWidth = pageW-margin*2;
     ensureSpace(pdfFieldHeight(doc, maxWidth, value));
     y = pdfField(doc, margin, y, maxWidth, label, value);
@@ -3614,7 +3614,7 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate, onlyId){
     y += 16;
 
     const bolts = emdHasBolts(r.bolts), colX = bolts ? [margin, margin+48, margin+108, margin+168] : [margin, margin+80, margin+220, margin+360];
-    ensureSpace(bolts?120:105);
+    ensureSpace(bolts?155:105);
     const tableTop = y;
     doc.setFont('helvetica','bold'); doc.setFontSize(9);
     doc.text('Bearing', colX[0], y); doc.text('H (mm/s)', colX[1], y); doc.text('V (mm/s)', colX[2], y); doc.text('A (mm/s)', colX[3], y);
@@ -3627,7 +3627,7 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate, onlyId){
       VIB_AXES.forEach((axis,i)=>{ doc.text(String(row[axis]!==undefined && row[axis]!=='' ? row[axis] : '\u2014'), colX[i+1], y); });
       y += 13;
     });
-    if(bolts){ emdBoltPdf(doc, margin+250, tableTop-6, equipmentId, r.bolts); y = Math.max(y, tableTop+80); }
+    if(bolts){ emdBoltPdf(doc, margin+250, tableTop-6, equipmentId, r.bolts); y = Math.max(y, tableTop+124); }
     if(r.remarks){
       const maxWidth = pageW-margin*2;
       ensureSpace(pdfFieldHeight(doc, maxWidth, r.remarks));
@@ -7998,7 +7998,7 @@ paint(); decorateTopbar(); arrangeHome();
 </script>
 <style>
 .bolt-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;max-width:420px;margin:8px auto 0;text-align:center}
-.bolt-grid svg{grid-column:1/-1;width:100%;height:auto;color:var(--color-text-muted)}
+.bolt-grid svg{grid-column:1/-1;margin:12px 0;width:100%;height:auto;color:var(--color-text-muted)}
 .bolt-grid label{display:block;font-size:12px;margin:0}
 .bolt-grid input{width:100%;max-width:130px;text-align:center}
 .bolt-title{font-size:13px;font-weight:600;text-align:center}
@@ -8048,10 +8048,10 @@ function emdMotorText(equipmentId){
   return [['ratingKW','kW'],['voltage','V'],['rpm','rpm']].map(([k,u])=>{ const v=String(np[k]||'').trim(); return v && /^[\d.]+$/.test(v) ? v+' '+u : v; }).filter(Boolean).join(' | ');
 }
 function emdMotorSvg(equipmentId){
-  const bolt=(x,y,n)=>'<rect x="'+(x-11)+'" y="'+(y-11)+'" width="22" height="22" rx="3" fill="none" stroke="currentColor"/><text x="'+x+'" y="'+(y+4)+'" text-anchor="middle" font-size="12" fill="currentColor">'+n+'</text>';
-  return '<svg viewBox="0 0 300 120"><g stroke="currentColor" fill="none"><rect x="45" y="31" width="200" height="58" rx="8"/><path d="M245 56h25M245 64h25"/><rect x="270" y="38" width="12" height="44"/></g>'
-    +bolt(75,20,1)+bolt(225,20,2)+bolt(75,100,3)+bolt(225,100,4)
-    +'<g text-anchor="middle" fill="currentColor"><text x="145" y="58" font-size="13">Motor</text><text x="145" y="74" font-size="10">'+escapeHtml(emdMotorText(equipmentId))+'</text></g></svg>';
+  const foot=(x,y)=>'<rect x="'+(x-17)+'" y="'+y+'" width="34" height="22" rx="3"/><circle cx="'+x+'" cy="'+(y+11)+'" r="5.5"/>';
+  return '<svg viewBox="0 0 300 150"><g stroke="currentColor" fill="none">'+foot(72,8)+foot(228,8)+foot(72,120)+foot(228,120)
+    +'<rect x="42" y="30" width="216" height="90" rx="10"/><path d="M258 71h16M258 79h16"/><rect x="274" y="55" width="12" height="40"/></g>'
+    +'<g text-anchor="middle" fill="currentColor"><text x="150" y="73" font-size="13">Motor</text><text x="150" y="91" font-size="10">'+escapeHtml(emdMotorText(equipmentId))+'</text></g></svg>';
 }
 function emdBoltGrid(equipmentId, cell){
   return '<div class="bolt-grid">'+cell(EMD_BOLTS[0])+cell(EMD_BOLTS[1])+emdMotorSvg(equipmentId)+cell(EMD_BOLTS[2])+cell(EMD_BOLTS[3])+'</div>';
@@ -8079,15 +8079,15 @@ function emdBoltPdf(doc, x, y, equipmentId, bolts){
   doc.setFont('helvetica','bold'); doc.setFontSize(9);
   doc.text('Foundation Bolts Vibration (mm/s)', x+120, y+9, c);
   doc.setFont('helvetica','normal'); doc.setFontSize(8.5);
-  EMD_BOLTS.forEach(([k,l],i)=>doc.text(l+': '+(bolts[k]||'\u2014'), x+(i%2?185:65), y+(i<2?22:80), c));
+  EMD_BOLTS.forEach(([k,l],i)=>doc.text(l+': '+(bolts[k]||'\u2014'), x+(i%2?185:65), y+(i<2?22:121), c));
   doc.setDrawColor(130,130,130); doc.setLineWidth(0.6);
-  doc.roundedRect(x+35, y+31, 180, 36, 5, 5);
-  [[65,26],[185,26],[65,67],[185,67]].forEach(([bx,by])=>doc.rect(x+bx-6, y+by, 12, 5));
-  doc.line(x+215,y+47,x+232,y+47); doc.line(x+215,y+51,x+232,y+51); doc.rect(x+232,y+39,8,20);
+  [[65,31],[185,31],[65,99],[185,99]].forEach(([bx,by])=>{ doc.roundedRect(x+bx-10, y+by, 20, 10, 1.5, 1.5); doc.circle(x+bx, y+by+5, 2.8); });
+  doc.roundedRect(x+50, y+41, 150, 58, 6, 6);
+  doc.line(x+200,y+68,x+215,y+68); doc.line(x+200,y+72,x+215,y+72); doc.rect(x+215,y+57,8,26);
   doc.setFontSize(7.5); doc.setTextColor(100,100,100);
   const motor=emdMotorText(equipmentId);
-  doc.text('MOTOR', x+125, y+(motor?47:52), c);
-  if(motor) doc.text(doc.splitTextToSize(motor,170)[0], x+125, y+58, c);
+  doc.text('MOTOR', x+125, y+(motor?67:73), c);
+  if(motor) doc.text(doc.splitTextToSize(motor,144)[0], x+125, y+80, c);
   doc.setTextColor(0,0,0);
 }
 </script>
