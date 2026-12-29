@@ -124,9 +124,9 @@ button { font-family:inherit; cursor:pointer; }
 .module-col .page-header { margin-bottom:14px; min-height:72px; }
 .module-col .page-header h1 { font-size:19px; }
 .module-col .station-grid { grid-template-columns:1fr; }
-.station-card { background:var(--color-surface); border:1.5px solid var(--color-border); border-radius:var(--radius-card); padding:16px 16px 14px; box-shadow:var(--shadow-card); position:relative; transition:transform .28s cubic-bezier(.22,1,.36,1),box-shadow .28s cubic-bezier(.22,1,.36,1),border-color .28s ease,background-color .28s ease; display:flex; flex-direction:column; gap:8px; height:100%; cursor:pointer; animation:card-rise-in .35s cubic-bezier(.22,1,.36,1) both; animation-delay:var(--delay, 0ms); }
+.station-card { background:var(--color-surface); border:1.5px solid var(--color-border); border-radius:var(--radius-card); padding:16px 16px 14px; box-shadow:var(--shadow-card); position:relative; transition:transform .28s cubic-bezier(.22,1,.36,1),box-shadow .28s cubic-bezier(.22,1,.36,1),border-color .28s ease,background-color .28s ease; display:flex; flex-direction:column; gap:8px; height:100%; cursor:pointer; animation:card-rise-in .18s ease-out both; animation-delay:var(--delay, 0ms); }
 @keyframes card-rise-in { from{opacity:0; transform:translateY(10px);} to{opacity:1; transform:translateY(0);} }
-.page-enter { animation:page-fade-in .2s ease; }
+.page-enter { animation:page-fade-in .1s ease; }
 @keyframes page-fade-in { from{opacity:0;} to{opacity:1;} }
 .station-card:hover { border-color:var(--color-accent); transform:translateY(-7px) scale(1.02); box-shadow:0 16px 32px rgba(13,32,51,.16),0 4px 10px rgba(13,32,51,.08); background:linear-gradient(180deg,#fffaf1 0%,var(--color-surface) 55%); }
 .station-tag { font-family:var(--font-mono); font-size:11px; color:var(--color-accent-dark); font-weight:700; letter-spacing:.04em; }
@@ -137,7 +137,7 @@ button { font-family:inherit; cursor:pointer; }
 .station-card:hover .card-actions, .equipment-row:hover .card-actions { opacity:1; }
 
 .equipment-list { display:flex; flex-direction:column; gap:12px; }
-.equipment-row { background:var(--color-surface); border:1.5px solid var(--color-border); border-radius:var(--radius-card); padding:16px 18px; display:flex; align-items:center; justify-content:space-between; gap:14px; box-shadow:var(--shadow-card); transition:transform .25s cubic-bezier(.22,1,.36,1),box-shadow .25s cubic-bezier(.22,1,.36,1),border-color .25s ease; cursor:pointer; animation:card-rise-in .3s cubic-bezier(.22,1,.36,1) both; animation-delay:var(--delay, 0ms); }
+.equipment-row { background:var(--color-surface); border:1.5px solid var(--color-border); border-radius:var(--radius-card); padding:16px 18px; display:flex; align-items:center; justify-content:space-between; gap:14px; box-shadow:var(--shadow-card); transition:transform .25s cubic-bezier(.22,1,.36,1),box-shadow .25s cubic-bezier(.22,1,.36,1),border-color .25s ease; cursor:pointer; animation:card-rise-in .18s ease-out both; animation-delay:var(--delay, 0ms); }
 .equipment-row:hover { transform:translateY(-3px); border-color:var(--color-accent); box-shadow:0 10px 22px rgba(13,32,51,.12),0 3px 8px rgba(13,32,51,.06); }
 .equipment-row-main { display:flex; align-items:center; gap:12px; min-width:0; }
 .equipment-idx { font-family:var(--font-mono); font-size:12px; color:#fff; background:var(--color-panel); width:26px; height:26px; border-radius:3px; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
@@ -158,7 +158,7 @@ button { font-family:inherit; cursor:pointer; }
 .tab-btn:hover { color:var(--color-text); }
 .tab-btn.active { color:var(--color-panel); border-bottom-color:var(--color-accent); }
 .tab-panel { display:none; }
-.tab-panel.active { display:block; animation:panel-fade-in .22s ease; }
+.tab-panel.active { display:block; animation:panel-fade-in .1s ease; }
 @keyframes panel-fade-in { from{opacity:0; transform:translateY(4px);} to{opacity:1; transform:translateY(0);} }
 
 .spec-sheet { background:var(--color-surface); border:1.5px solid var(--color-border); border-radius:var(--radius-card); box-shadow:var(--shadow-card); overflow:hidden; }
@@ -949,7 +949,8 @@ const imgs = root.matches && root.matches('img') ? [root] : (root.querySelectorA
 imgs.forEach(img=>{
 const id = driveIdOf(img.getAttribute('src'));
 if(!id || !accessToken) return;
-driveBlobUrl(id).then(u=>{ img.src = u; }).catch(e=>console.warn('Photo not loaded', e));
+const wrap = img.closest('.team-card-photo-wrap'); if(wrap) wrap.classList.add('ph-loading');
+driveBlobUrl(id).then(u=>{ img.onload=()=>{ if(wrap) wrap.classList.remove('ph-loading'); }; img.src = u; }).catch(e=>{ if(wrap){ wrap.classList.remove('ph-loading'); wrap.classList.add('ph-failed'); } console.warn('Photo not loaded', e); });
 });
 }
 new MutationObserver(list=>list.forEach(m=>m.addedNodes.forEach(n=>{ if(n.nodeType===1) hydrateImages(n); })))
@@ -1256,7 +1257,7 @@ function computeActiveAlerts(){
     alerts.push({
       key, dueDate: latest.dueDate,
       title: 'Rubber Hand Gloves Testing Due',
-      message: 'Testing due for Hand Gloves No. '+escapeHtml(g.gloveNumber||'')+' at '+escapeHtml(station?station.name:'Unknown station')+' on '+formatDateDMY(latest.dueDate)+'.'
+      message: 'Testing due for Hand Gloves No. '+escapeHtml(g.gloveNumber||'')+' at '+escapeHtml(station?station.name:'Unknown station')+' on '+formatDate(latest.dueDate)+'.'
     });
   });
   DB.earthPitRecords.forEach(r=>{
@@ -1269,7 +1270,7 @@ function computeActiveAlerts(){
     alerts.push({
       key, dueDate: r.dueDate,
       title: 'Earth Pit Testing Due',
-      message: 'Earth Pit '+escapeHtml(r.pitNo||'(unnamed)')+' at '+escapeHtml(station?station.name:'Unknown station')+' is due for testing on '+formatDateDMY(r.dueDate)+'.'
+      message: 'Earth Pit '+escapeHtml(r.pitNo||'(unnamed)')+' at '+escapeHtml(station?station.name:'Unknown station')+' is due for testing on '+formatDate(r.dueDate)+'.'
     });
   });
   DB.contracts.forEach(c=>{
@@ -1281,7 +1282,7 @@ function computeActiveAlerts(){
     alerts.push({
       key, dueDate: c.expiryDate,
       title: 'Contract Expiry Alert',
-      message: 'Contract "'+escapeHtml(c.contractName||'Unnamed contract')+'"'+(c.contractor?' with M/s '+escapeHtml(c.contractor):'')+' expires on '+formatDateDMY(c.expiryDate)+' (less than six months remaining).'
+      message: 'Contract "'+escapeHtml(c.contractName||'Unnamed contract')+'"'+(c.contractor?' with M/s '+escapeHtml(c.contractor):'')+' expires on '+formatDate(c.expiryDate)+' (less than six months remaining).'
     });
   });
   DB.equipment.forEach(eq=>{
@@ -1298,7 +1299,7 @@ function computeActiveAlerts(){
     alerts.push({
       key, dueDate,
       title: 'Preventive Maintenance Due',
-      message: 'Preventive Maintenance for "'+escapeHtml(eq.name)+'"'+(station?' at '+escapeHtml(station.name):'')+' is due on '+formatDateDMY(dueDate)+'.'
+      message: 'Preventive Maintenance for "'+escapeHtml(eq.name)+'"'+(station?' at '+escapeHtml(station.name):'')+' is due on '+formatDate(dueDate)+'.'
     });
   });
   DB.stationUPS.forEach(u=>{
@@ -1312,7 +1313,7 @@ function computeActiveAlerts(){
     alerts.push({
       key, dueDate,
       title: 'UPS Battery Replacement Due',
-      message: 'UPS battery replacement at '+escapeHtml(station?station.name:'Unknown station')+' is due on '+formatDateDMY(dueDate)+' (installed '+formatDateDMY(u.lastBatteryReplacementDate)+').'
+      message: 'UPS battery replacement at '+escapeHtml(station?station.name:'Unknown station')+' is due on '+formatDate(dueDate)+' (installed '+formatDate(u.lastBatteryReplacementDate)+').'
     });
   });
   alerts.sort((a,b)=>(a.dueDate||'').localeCompare(b.dueDate||''));
@@ -1351,7 +1352,7 @@ const HOMEPAGE_STATION_CAP = 7;
 
 function stationCardHtml(s, i, admin){
   const count = DB.equipment.filter(e=>e.stationId===s.id).length;
-  return '<div class="station-card" data-station-link="#/station/'+encodeURIComponent(s.id)+'" style="--delay:'+Math.min(i*40,320)+'ms;">'
+  return '<div class="station-card" data-station-link="#/station/'+encodeURIComponent(s.id)+'" style="--delay:'+Math.min(i*12,90)+'ms;">'
     + '<div class="station-tag">'+escapeHtml(stationTag(s.name))+' &middot; STATION '+String(i+1).padStart(2,'0')+'</div>'
     + '<a href="#/station/'+encodeURIComponent(s.id)+'"><h3>'+escapeHtml(s.name)+'</h3></a>'
     + '<div class="station-meta"><span>'+count+' equipment item'+(count===1?'':'s')+'</span></div>'
@@ -1661,7 +1662,7 @@ function renderEquipmentSearchPage(kind){
     const headerCells = isPm
       ? '<th>Date</th><th>Station</th><th>Equipment</th><th>Team / Flags</th><th>Report</th>'
       : '<th>Date</th><th>Station</th><th>Equipment</th><th>Description</th><th>Restored</th><th>Report</th>';
-    container.innerHTML = '<div style="overflow-x:auto;"><table class="data-table"><thead><tr>'+headerCells+'</tr></thead><tbody>'+rowsHtml+'</tbody></table></div>'
+    container.innerHTML = '<div style="overflow-x:auto;"><table class="data-table '+(isPm?'ph-pm':'ph-bd')+'"><thead><tr>'+headerCells+'</tr></thead><tbody>'+rowsHtml+'</tbody></table></div>'
       + (filtered.length>visibleCount
         ? '<div style="text-align:center; margin-top:16px;"><button class="btn btn-outline btn-sm" id="eq-load-more-btn">Load 50 more (showing '+shown.length+' of '+filtered.length+')</button></div>'
         : '<div class="helper-text" style="text-align:center; margin-top:12px;">Showing all '+filtered.length+' matching record'+(filtered.length===1?'':'s')+'.</div>');
@@ -1773,14 +1774,18 @@ function renderEarthPitDirectoryPage(){
       const station = DB.stations.find(s=>s.id===sid);
       const rows = byStation[sid].sort((a,b)=>(b.testingDate||'').localeCompare(a.testingDate||'')).map(r=>{
         const statusCells = EARTHPIT_STATUS_FIELDS.map(f=>'<td>'+escapeHtml(r[f.key]||'OK')+'</td>').join('');
+        const bad = EARTHPIT_STATUS_FIELDS.filter(f=>(r[f.key]||'OK')!=='OK').map(f=>f.label);
+        const phone = '<td class="ph-only"><span class="ph-top"><span><b>'+escapeHtml(r.pitNo||'\u2014')+'</b> <span class="ph-chip'+(bad.length?' bad':'')+'">'+(bad.length?'Not OK':'All OK')+'</span></span><b class="mono">'+escapeHtml(r.resistanceValue||'\u2014')+' &Omega;</b></span>'
+          + '<span class="ph-sub">Tested '+formatDate(r.testingDate)+' &middot; Due '+formatDate(r.dueDate)+'</span>'
+          + (bad.length?'<span class="ph-bad">'+escapeHtml(bad.join(', '))+': Not OK</span>':'')+'</td>';
         return '<tr><td class="mono">'+escapeHtml(r.sNo||'\u2014')+'</td><td>'+escapeHtml(r.pitNo||'\u2014')+'</td>'
           + '<td class="mono">'+escapeHtml(r.resistanceValue||'\u2014')+'</td>'
           + '<td class="mono">'+formatDate(r.testingDate)+'</td><td class="mono">'+formatDate(r.dueDate)+'</td>'
-          + statusCells + '</tr>';
+          + statusCells + phone + '</tr>';
       }).join('');
       return '<div class="spec-sheet" style="margin-bottom:20px;"><div class="spec-sheet-header"><span>'+escapeHtml(station?station.name:'Unknown Station')+'</span>'
         + '<span class="mono" style="font-weight:400;">'+byStation[sid].length+' record'+(byStation[sid].length===1?'':'s')+'</span></div>'
-        + '<div style="overflow-x:auto;"><table class="data-table" style="border:none; border-radius:0; box-shadow:none;">'
+        + '<div style="overflow-x:auto;"><table class="data-table ph-ep" style="border:none; border-radius:0; box-shadow:none;">'
         + '<thead><tr><th>S.No</th><th>Earth Pit No.</th><th>Resistance (&Omega;)</th><th>Testing Date</th><th>Due Date</th>'+statusHeaderCells+'</tr></thead>'
         + '<tbody>'+rows+'</tbody></table></div></div>';
     }).join('');
@@ -2381,9 +2386,9 @@ function pdfVibrationRecordBlock(doc, margin, pageW, pageH, y, rec){
   y = pdfZebraTable(doc, margin, bolts ? margin*2+fullW*0.5 : pageW, pageH, y,
     [
       {label:'Bearing', key:'bearing', width:tableW*0.15},
-      {label:'H (mm/s)', key:'h', width:tableW*0.2833},
-      {label:'V (mm/s)', key:'v', width:tableW*0.2833},
-      {label:'A (mm/s)', key:'a', width:tableW*0.2834}
+      {label:'H (mm/s)', key:'h', vib:true, width:tableW*0.2833},
+      {label:'V (mm/s)', key:'v', vib:true, width:tableW*0.2833},
+      {label:'A (mm/s)', key:'a', vib:true, width:tableW*0.2834}
     ].map(c=>bolts ? Object.assign(c,{width:c.width*0.5}) : c),
     rows
   );
@@ -2858,7 +2863,7 @@ function renderStationEquipmentTab(stationId, activeTier){
   const tierLabel = activeTier==='Main'?'main':(activeTier==='Auxiliary'?'auxiliary':'isolation valve');
 
   const rows = equipment.map((e,i)=>
-    '<div class="equipment-row" data-equipment-link="#/equipment/'+encodeURIComponent(e.id)+'" data-equipment-id="'+e.id+'" draggable="'+(admin?'true':'false')+'" style="--delay:'+Math.min(i*35,280)+'ms;">'
+    '<div class="equipment-row" data-equipment-link="#/equipment/'+encodeURIComponent(e.id)+'" data-equipment-id="'+e.id+'" draggable="'+(admin?'true':'false')+'" style="--delay:'+Math.min(i*12,90)+'ms;">'
     + '<div class="equipment-row-main">'
     + (admin ? '<span class="drag-handle" title="Drag to reorder">&#9776;</span>' : '')
     + '<div class="equipment-idx">'+(i+1)+'</div>'
@@ -3310,7 +3315,7 @@ function ancillaryFieldCells(fieldDefs, np, editMode){
     } else {
       let displayValue = value;
       if(f.otherKey && value===f.otherValue && np[f.otherKey]) displayValue = np[f.otherKey];
-      const shown = (f.type==='date' && value) ? formatDateDMY(value) : displayValue;
+      const shown = (f.type==='date' && value) ? formatDate(value) : displayValue;
       return '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(shown?'':'empty')+'">'+(shown?escapeHtml(shown):'Not recorded')+'</div></div>';
     }
   }).join('');
@@ -3399,7 +3404,7 @@ function renderVfdSection(equipmentId){
         const value = active[f.key]||'';
         return '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(value?'':'empty')+'">'+(value?escapeHtml(value):'Not recorded')+'</div></div>';
       }).join('')
-      + '<div class="spec-cell"><div class="spec-label">In Service Since</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+(active.startDate?formatDateDMY(active.startDate):'\u2014')+'</div></div>'
+      + '<div class="spec-cell"><div class="spec-label">In Service Since</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+(active.startDate?formatDate(active.startDate):'\u2014')+'</div></div>'
       + '</div>'
     : '<div class="empty-state" style="padding:30px 16px;"><h3>No active VFD on record</h3><p>'+(admin?'Add details for the current drive, or reactivate one from history below.':'No VFD details recorded for this equipment yet.')+'</p></div>';
 
@@ -3407,7 +3412,7 @@ function renderVfdSection(equipmentId){
     ? '<details style="padding:0 16px 16px;"><summary style="cursor:pointer; padding:8px 0; font-weight:600; font-size:13px;">View VFD History ('+archived.length+')</summary>'
       + '<table class="data-table" style="border:none; border-radius:0; box-shadow:none;"><thead><tr><th>Make</th><th>Model</th><th>Serial No.</th><th>In Service</th></tr></thead><tbody>'
       + archived.map(v=>'<tr><td>'+escapeHtml(v.make||'\u2014')+'</td><td>'+escapeHtml(v.model||'\u2014')+'</td><td class="mono">'+escapeHtml(v.serialNo||'\u2014')+'</td>'
-        + '<td class="mono">'+(v.startDate?formatDateDMY(v.startDate):'?')+' \u2013 '+(v.endDate?formatDateDMY(v.endDate):'?')+'</td></tr>').join('')
+        + '<td class="mono">'+(v.startDate?formatDate(v.startDate):'?')+' \u2013 '+(v.endDate?formatDate(v.endDate):'?')+'</td></tr>').join('')
       + '</tbody></table></details>'
     : '';
 
@@ -3468,7 +3473,7 @@ function openVfdReactivateModal(equipmentId, archived){
   const rows = archived.map(v=>
     '<div class="station-card" data-reactivate-vfd="'+v.id+'" style="cursor:pointer; margin-bottom:10px; padding:14px 16px;">'
     + '<h3 style="margin:0 0 6px; font-size:15px;">'+escapeHtml(v.make||'Unknown Make')+' '+escapeHtml(v.model||'')+'</h3>'
-    + '<div class="station-meta"><span>S.No: '+escapeHtml(v.serialNo||'\u2014')+' &middot; In service '+(v.startDate?formatDateDMY(v.startDate):'?')+' \u2013 '+(v.endDate?formatDateDMY(v.endDate):'?')+'</span></div>'
+    + '<div class="station-meta"><span>S.No: '+escapeHtml(v.serialNo||'\u2014')+' &middot; In service '+(v.startDate?formatDate(v.startDate):'?')+' \u2013 '+(v.endDate?formatDate(v.endDate):'?')+'</span></div>'
     + '</div>'
   ).join('');
   openModal(
@@ -3514,7 +3519,7 @@ function renderPmGuidanceSection(equipmentId){
   container.innerHTML =
     '<div class="spec-sheet" style="margin-top:16px;"><div class="spec-sheet-header"><span>Equipment Assistant (AI)</span></div>'
     + '<div style="padding:16px;">'
-    + '<p class="helper-text" style="margin:0;">Combines this equipment\u2019s own history with general public information \u2014 always verify anything specific against the manufacturer\u2019s manual. Ask about PM tasks, likely causes, or what to check next, for this equipment'+((DB.equipment.find(e=>e.id===equipmentId)||{}).runningMode==='VFD Scheme'?' and its active VFD':'')+'.</p>'
+    + '<p class="helper-text" style="margin:0;">Verify with the manufacturer\u2019s manual.</p>'
     + '<div id="pm-chat-messages" style="margin:12px 0; max-height:380px; overflow-y:auto;"></div>'
     + '<div class="pm-chat-inputrow" style="display:flex; gap:8px;">'
     + '<input type="text" id="pm-chat-input" placeholder="e.g. What should I check given the recent breakdown history?" autocomplete="off" style="flex:1; font-family:inherit; font-size:14px; padding:8px 10px; border:1px solid var(--color-border-strong); border-radius:var(--radius);">'
@@ -3553,7 +3558,7 @@ function renderPmChatMessages(equipmentId){
   if(!messagesEl) return;
   const history = pmChatHistory[equipmentId] || [];
   if(history.length===0){
-    messagesEl.innerHTML = '<div class="helper-text">Ask a question below to start.</div>';
+    messagesEl.innerHTML = '';
     return;
   }
   messagesEl.innerHTML = history.map(turn=>{
@@ -3626,7 +3631,7 @@ function renderVibration(equipmentId){
     const bodyRows = VIB_BEARINGS.map(b=>{
       const row = readings[b] || {};
       return '<tr><td class="mono" style="font-weight:600;" data-mobile-label="Bearing">'+b+'</td>'
-        + VIB_AXES.map(axis=>'<td class="mono" data-mobile-label="'+axis+' (mm/s)">'+escapeHtml(row[axis]||'\u2014')+'</td>').join('')
+        + VIB_AXES.map(axis=>'<td class="mono'+(emdHigh(row[axis])?' vib-high':'')+'" data-mobile-label="'+axis+' (mm/s)">'+escapeHtml(row[axis]||'\u2014')+'</td>').join('')
         + '</tr>';
     }).join('');
     return '<div class="spec-sheet" style="margin-bottom:16px;">'
@@ -3638,7 +3643,7 @@ function renderVibration(equipmentId){
       + (admin ? '<button class="btn btn-ghost-light btn-sm" data-vib-delete="'+r.id+'">Delete</button>' : '')
       + '</div>'
       + '</div>'
-      + '<table class="data-table mobile-card-table" style="border:none; border-radius:0; box-shadow:none;">'
+      + '<table class="data-table vib-table" style="border:none; border-radius:0; box-shadow:none;">'
       + '<thead><tr><th>Bearing</th><th>H (mm/s)</th><th>V (mm/s)</th><th>A (mm/s)</th></tr></thead>'
       + '<tbody>'+bodyRows+'</tbody></table>'
       + emdBoltView(equipmentId, r)
@@ -3647,8 +3652,8 @@ function renderVibration(equipmentId){
   }).join('');
 
   panel.innerHTML =
-    '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">'
-    + '<div class="page-subtitle" style="margin:0;">Vibration readings recorded during routine condition monitoring (H = Horizontal, V = Vertical, A = Axial, in mm/s). Most recent first.</div>'
+    '<div class="vib-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">'
+    + '<div class="page-subtitle" style="margin:0;">H = Horizontal, V = Vertical, A = Axial (mm/s). Latest first.</div>'
     + '<div style="display:flex; gap:8px; flex-shrink:0;">'
     + '<button class="btn btn-outline btn-sm" id="vib-report-btn">Generate Report</button>'
     + (operator ? '<button class="btn btn-primary btn-sm" id="add-vib-btn">+ Add reading</button>' : '')
@@ -3817,7 +3822,12 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate, onlyId){
       ensureSpace(13);
       const row = (r.readings && r.readings[b]) || {};
       doc.text(b, colX[0], y);
-      VIB_AXES.forEach((axis,i)=>{ doc.text(String(row[axis]!==undefined && row[axis]!=='' ? row[axis] : '\u2014'), colX[i+1], y); });
+      VIB_AXES.forEach((axis,i)=>{
+        const t = String(row[axis]!==undefined && row[axis]!=='' ? row[axis] : '\u2014'), high = emdHigh(row[axis]);
+        if(high){ doc.setFont('helvetica','bold'); doc.setFillColor(251,220,216); doc.rect(colX[i+1]-3, y-9, doc.getTextWidth(t)+6, 12, 'F'); doc.setTextColor(156,31,20); }
+        doc.text(t, colX[i+1], y);
+        if(high){ doc.setFont('helvetica','normal'); doc.setTextColor(0,0,0); }
+      });
       y += 13;
     });
     if(bolts){ emdBoltPdf(doc, margin+250, tableTop-6, equipmentId, r.bolts); y = Math.max(y, tableTop+124); }
@@ -4451,8 +4461,8 @@ function renderStationBreakdownTab(stationId){
       + '</div></div>'
       + '<div class="spec-grid">'
       + '<div class="spec-cell"><div class="spec-label">Shift</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(r.shift||'\u2014')+'</div></div>'
-      + '<div class="spec-cell"><div class="spec-label">Breakdown</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+formatDateDMY(r.breakdownDate)+' '+(r.breakdownTime||'')+'</div></div>'
-      + '<div class="spec-cell"><div class="spec-label">Restored</div><div class="spec-value '+(r.restoredDate?'':'empty')+'" style="font-family:var(--font-body); font-weight:400;">'+(r.restoredDate?(formatDateDMY(r.restoredDate)+' '+(r.restoredTime||'')):'Ongoing')+'</div></div>'
+      + '<div class="spec-cell"><div class="spec-label">Breakdown</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+formatDate(r.breakdownDate)+' '+(r.breakdownTime||'')+'</div></div>'
+      + '<div class="spec-cell"><div class="spec-label">Restored</div><div class="spec-value '+(r.restoredDate?'':'empty')+'" style="font-family:var(--font-body); font-weight:400;">'+(r.restoredDate?(formatDate(r.restoredDate)+' '+(r.restoredTime||'')):'Ongoing')+'</div></div>'
       + '<div class="spec-cell"><div class="spec-label">Downtime</div><div class="spec-value" style="font-family:var(--font-mono);">'+downtime+'</div></div>'
       + '<div class="spec-cell"><div class="spec-label">Station Event</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(eventLabel||'\u2014')+'</div></div>'
       + '<div class="spec-cell"><div class="spec-label">Affected Area</div><div class="spec-value '+(areas.length?'':'empty')+'" style="font-family:var(--font-body); font-weight:400;">'+(areas.length?escapeHtml(areas.join(', ')):'\u2014')+'</div></div>'
@@ -5054,7 +5064,7 @@ function renderUPSDetailsTab(stationId, editMode){
     const value = ups[f.key] || '';
     return editMode
       ? '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><input type="'+f.type+'" data-field="'+f.key+'" value="'+escapeHtml(value)+'"></div>'
-      : '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(value?'':'empty')+'">'+(value?escapeHtml(f.type==='date'?formatDateDMY(value):value):'Not recorded')+'</div></div>';
+      : '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(value?'':'empty')+'">'+(value?escapeHtml(f.type==='date'?formatDate(value):value):'Not recorded')+'</div></div>';
   }).join('');
 
   panel.innerHTML =
@@ -5635,7 +5645,7 @@ function renderContractsPage(){
     '<div class="station-card" data-contract-link="#/contract/'+encodeURIComponent(c.id)+'">'
     + '<div class="station-tag">CONTRACT</div>'
     + '<a href="#/contract/'+encodeURIComponent(c.id)+'"><h3>'+escapeHtml(c.contractName||'Unnamed contract')+'</h3></a>'
-    + '<div class="station-meta"><span>Expires: '+(c.expiryDate?formatDateDMY(c.expiryDate):'Not set')+'</span></div>'
+    + '<div class="station-meta"><span>Expires: '+(c.expiryDate?formatDate(c.expiryDate):'Not set')+'</span></div>'
     + '<div class="station-card-footer">'
     + '<a href="#/contract/'+encodeURIComponent(c.id)+'" class="btn btn-station-open btn-sm">Open contract &rarr;</a>'
     + (admin ? '<div class="card-actions"><button class="btn btn-outline btn-sm" data-edit-contract="'+c.id+'">Rename</button><button class="btn btn-danger btn-sm" data-delete-contract="'+c.id+'">Delete</button></div>' : '')
@@ -5760,7 +5770,7 @@ function renderContractDetailsTab(contractId, editMode){
     const value = contract[f.key] || '';
     return editMode
       ? '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><input type="'+f.type+'" data-field="'+f.key+'" value="'+escapeHtml(value)+'"></div>'
-      : '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(value?'':'empty')+'">'+(value?escapeHtml(f.type==='date'?formatDateDMY(value):value):'Not recorded')+'</div></div>';
+      : '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(value?'':'empty')+'">'+(value?escapeHtml(f.type==='date'?formatDate(value):value):'Not recorded')+'</div></div>';
   }).join('');
 
   const descCell = editMode
@@ -5956,7 +5966,7 @@ function updateModificationsTable(){
     const equipmentLabel = r.scope==='Equipment-Level' ? (r.equipmentNameSnapshot || r.equipmentOtherText || '\u2014') : '\u2014';
     return '<tr>'
       + '<td class="mono" data-mobile-label="Modification ID">'+escapeHtml(r.modId)+'</td>'
-      + '<td data-mobile-label="Date">'+formatDateDMY(r.date)+'</td>'
+      + '<td data-mobile-label="Date">'+formatDate(r.date)+'</td>'
       + '<td data-mobile-label="Title">'+escapeHtml(r.title||'\u2014')+'</td>'
       + '<td data-mobile-label="Scope">'+escapeHtml(r.scope||'\u2014')+'</td>'
       + '<td data-mobile-label="Station">'+escapeHtml(stationLabel)+'</td>'
@@ -6336,7 +6346,7 @@ function viewModificationModal(record){
     'Engineering Modification Record',
     '<div class="spec-sheet" style="margin-bottom:4px;"><div class="spec-grid">'
     + '<div class="spec-cell"><div class="spec-label">Modification ID</div><div class="spec-value">'+escapeHtml(record.modId)+'</div></div>'
-    + '<div class="spec-cell"><div class="spec-label">Modification Date</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+formatDateDMY(record.date)+'</div></div>'
+    + '<div class="spec-cell"><div class="spec-label">Modification Date</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+formatDate(record.date)+'</div></div>'
     + '<div class="spec-cell"><div class="spec-label">Modification Scope</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(record.scope||'\u2014')+'</div></div>'
     + '<div class="spec-cell"><div class="spec-label">Station</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(stationLabel)+'</div></div>'
     + '<div class="spec-cell"><div class="spec-label">Equipment</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(equipmentLabel)+'</div></div>'
@@ -6521,8 +6531,8 @@ function renderBreakdown(equipmentId, highlightRecordId){
       + (admin ? '<button class="btn btn-ghost-light btn-sm" data-bdv2-delete="'+r.id+'">Delete</button>' : '')
       + '</div></div>'
       + '<div class="spec-grid">'
-      + '<div class="spec-cell"><div class="spec-label">Breakdown</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+formatDateDMY(r.breakdownDate)+' '+(r.breakdownTime||'')+'</div></div>'
-      + '<div class="spec-cell"><div class="spec-label">Restored</div><div class="spec-value '+(r.restoredDate?'':'empty')+'" style="font-family:var(--font-body); font-weight:400;">'+(r.restoredDate?(formatDateDMY(r.restoredDate)+' '+(r.restoredTime||'')):'Ongoing')+'</div></div>'
+      + '<div class="spec-cell"><div class="spec-label">Breakdown</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+formatDate(r.breakdownDate)+' '+(r.breakdownTime||'')+'</div></div>'
+      + '<div class="spec-cell"><div class="spec-label">Restored</div><div class="spec-value '+(r.restoredDate?'':'empty')+'" style="font-family:var(--font-body); font-weight:400;">'+(r.restoredDate?(formatDate(r.restoredDate)+' '+(r.restoredTime||'')):'Ongoing')+'</div></div>'
       + '<div class="spec-cell"><div class="spec-label">Downtime</div><div class="spec-value" style="font-family:var(--font-mono);">'+downtime+'</div></div>'
       + '<div class="spec-cell"><div class="spec-label">Problem</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(problemLabel||'\u2014')+'</div></div>'
       + '<div class="spec-cell"><div class="spec-label">Breakdown Category</div><div class="spec-value" style="font-family:var(--font-body); font-weight:400;">'+escapeHtml(r.category||'\u2014')+'</div></div>'
@@ -7453,7 +7463,13 @@ function pdfZebraTable(doc, margin, pageW, pageH, startY, columns, rows){
     if(y + rowHeight > pageH - margin){ doc.addPage(); y = margin; drawHeader(); doc.setFont('helvetica','normal'); doc.setFontSize(8.5); }
     if(idx%2===1){ doc.setFillColor(247,247,244); doc.rect(margin, y, pageW-2*margin, rowHeight, 'F'); }
     let cx = margin;
-    columns.forEach((col,ci)=>{ doc.text(wrapped[ci], cx+cellPad, y+9); cx += col.width; });
+    columns.forEach((col,ci)=>{
+      const high = col.vib && emdHigh(row[col.key]);
+      if(high){ doc.setFillColor(251,220,216); doc.rect(cx, y, col.width, rowHeight, 'F'); doc.setFont('helvetica','bold'); doc.setTextColor(156,31,20); }
+      doc.text(wrapped[ci], cx+cellPad, y+9);
+      if(high){ doc.setFont('helvetica','normal'); doc.setTextColor(0,0,0); }
+      cx += col.width;
+    });
     y += rowHeight;
   });
   doc.setDrawColor(200,200,200); doc.setLineWidth(0.5);
@@ -8302,10 +8318,11 @@ function emdBoltRead(){
   const v={}; EMD_BOLTS.forEach(([k])=>{ v[k]=document.getElementById('rf-'+k).value; });
   return emdHasBolts(v) ? v : null;
 }
+function emdHigh(v){ return parseFloat(v) > 11; }
 function emdBoltView(equipmentId, r){
   if(!emdHasBolts(r.bolts)) return '';
   return '<div style="padding:12px 16px"><div class="bolt-title">Foundation Bolts Vibration (mm/s)</div>'
-    +emdBoltGrid(equipmentId, ([k,l])=>'<div class="mono" style="font-size:13px">'+l+': '+escapeHtml(r.bolts[k]||'\u2014')+'</div>')+'</div>';
+    +emdBoltGrid(equipmentId, ([k,l])=>'<div class="mono" style="font-size:13px"><span'+(emdHigh(r.bolts[k])?' class="vib-high"':'')+'>'+l+': '+escapeHtml(r.bolts[k]||'\u2014')+'</span></div>')+'</div>';
 }
 function emdBoltPdf(doc, x, y, equipmentId, bolts){
   const c={align:'center'};
@@ -8313,7 +8330,12 @@ function emdBoltPdf(doc, x, y, equipmentId, bolts){
   doc.setFont('helvetica','bold'); doc.setFontSize(9);
   doc.text('Foundation Bolts Vibration (mm/s)', x+120, y+9, c);
   doc.setFont('helvetica','normal'); doc.setFontSize(8.5);
-  EMD_BOLTS.forEach(([k,l],i)=>doc.text(l+': '+(bolts[k]||'\u2014'), x+(i%2?185:65), y+(i<2?22:121), c));
+  EMD_BOLTS.forEach(([k,l],i)=>{
+    const t=l+': '+(bolts[k]||'\u2014'), tx=x+(i%2?185:65), ty=y+(i<2?22:121), high=emdHigh(bolts[k]);
+    if(high){ doc.setFont('helvetica','bold'); const w=doc.getTextWidth(t)+8; doc.setFillColor(251,220,216); doc.rect(tx-w/2, ty-8.5, w, 11.5, 'F'); doc.setTextColor(156,31,20); }
+    doc.text(t, tx, ty, c);
+    doc.setFont('helvetica','normal'); doc.setTextColor(0,0,0);
+  });
   doc.setDrawColor(130,130,130); doc.setLineWidth(0.6);
   [[65,31],[185,31],[65,99],[185,99]].forEach(([bx,by])=>{ doc.roundedRect(x+bx-10, y+by, 20, 10, 1.5, 1.5); doc.circle(x+bx, y+by+5, 2.8); });
   doc.roundedRect(x+50, y+41, 150, 58, 6, 6);
@@ -8325,6 +8347,52 @@ function emdBoltPdf(doc, x, y, equipmentId, bolts){
   doc.setTextColor(0,0,0);
 }
 </script>
+<style id="emd5">
+.btn-station-open{white-space:nowrap;align-self:flex-start}
+td.mono,.data-table td .mono{white-space:nowrap}
+.data-table td.vib-high,span.vib-high{background:#fbdcd8 !important;color:#9c1f14;font-weight:800}
+span.vib-high{padding:2px 7px;border-radius:5px}
+html[data-theme=dark] .data-table td.vib-high,html[data-theme=dark] span.vib-high{background:#4a1f1d !important;color:#ffb4aa}
+.ph-only{display:none}
+.team-card-photo-wrap{position:relative}
+.team-card-photo-wrap.ph-loading::before{content:'';position:absolute;left:calc(50% - 16px);top:calc(50% - 30px);width:26px;height:26px;border:3px solid var(--color-border);border-top-color:var(--color-accent);border-radius:50%;animation:spin .7s linear infinite}
+.team-card-photo-wrap.ph-loading::after,.team-card-photo-wrap.ph-failed::after{content:'Loading photo';position:absolute;left:0;right:0;top:calc(50% + 10px);text-align:center;font-size:12px;color:var(--color-text-muted)}
+.team-card-photo-wrap.ph-failed::after{content:'Photo not loaded'}
+.team-card-photo-wrap.ph-loading img,.team-card-photo-wrap.ph-failed img{opacity:0}
+@media screen and (max-width:600px){
+.vib-head{flex-direction:column;align-items:stretch !important;gap:10px}
+.vib-head > div:last-child .btn{flex:1}
+.vib-table{width:100%}
+.vib-table th,.vib-table td{text-align:center;padding:9px 4px !important;font-size:14px}
+.vib-table th{font-size:11px}
+table.ph-bd,table.ph-pm,table.ph-ep{display:block;border:0;box-shadow:none !important;background:transparent}
+.ph-bd thead,.ph-pm thead,.ph-ep thead{display:none}
+.ph-bd tbody,.ph-pm tbody,.ph-ep tbody{display:block}
+.ph-bd tr,.ph-pm tr{display:grid;grid-template-columns:1fr auto;gap:2px 10px;background:var(--color-surface);border:1.5px solid var(--color-border);border-radius:12px;padding:11px 14px;margin-bottom:9px}
+.ph-bd td,.ph-pm td{display:block;padding:0 !important;border:0 !important;background:transparent !important;min-width:0}
+.ph-bd td:nth-child(1),.ph-pm td:nth-child(1){grid-area:1/1;font-size:12.5px;color:var(--color-text-muted)}
+.ph-bd td:nth-child(3),.ph-pm td:nth-child(3){grid-area:2/1/auto/3;font-weight:700;font-size:15.5px;margin-top:3px}
+.ph-bd td:nth-child(2),.ph-pm td:nth-child(2){grid-area:3/1/auto/3;font-size:12.5px;color:var(--color-text-muted)}
+.ph-bd td:nth-child(4){grid-area:4/1;margin-top:5px}
+.ph-bd td:nth-child(5){grid-area:1/2;justify-self:end}
+.ph-bd td:nth-child(5) > .mono{font-family:var(--font-body);font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:20px;background:#e3f1e7;color:#1f6b3a}
+.ph-bd td:nth-child(5) > .mono::before{content:'Restored '}
+.ph-bd td:nth-child(6){grid-area:4/2;align-self:end;justify-self:end}
+.ph-pm td:nth-child(4){grid-area:4/1;margin-top:5px;font-size:13px}
+.ph-pm td:nth-child(5){grid-area:4/2;align-self:end;justify-self:end}
+.ph-ep tr{display:block;border-bottom:1px solid var(--color-border);padding:10px 14px}
+.ph-ep td{display:none}
+.ph-ep td.ph-only{display:block;padding:0 !important;border:0 !important;background:transparent !important}
+.ph-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ph-sub,.ph-bad{display:block;font-size:12.5px;color:var(--color-text-muted);margin-top:4px}
+.ph-bad{color:var(--color-danger)}
+.ph-chip{display:inline-block;margin-left:6px;font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:20px;background:#e3f1e7;color:#1f6b3a}
+.ph-chip.bad{background:var(--color-danger-bg);color:var(--color-danger)}
+}
+@media screen and (max-width:600px){
+html[data-theme=dark] .ph-chip:not(.bad),html[data-theme=dark] .ph-bd td:nth-child(5) > .mono{background:#1e3a2a;color:#9fe0b4}
+}
+</style>
 <style id="emd4">
 @media screen{
 .emd-label{background:#e1ebf9;color:#123f86;padding:9px 14px;border-radius:8px}
