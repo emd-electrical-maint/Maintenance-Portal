@@ -8297,11 +8297,26 @@ function emdMotorText(equipmentId){
   const np=DB.nameplates[equipmentId]||{};
   return [['ratingKW','kW'],['voltage','V'],['rpm','rpm']].map(([k,u])=>{ const v=String(np[k]||'').trim(); return v && /^[\d.]+$/.test(v) ? v+' '+u : v; }).filter(Boolean).join(' | ');
 }
+function emdHatch(){
+  const out=[];
+  for(let k=52.8;k<=100;k+=4){
+    const x1=Math.max(209,209+(k-90)/0.6), x2=Math.min(220,209+(k-50)/0.6);
+    if(x2>x1) out.push([x1,k-0.6*(x1-209),x2,k-0.6*(x2-209)]);
+  }
+  return out;
+}
 function emdMotorSvg(equipmentId){
-  const foot=(x,y)=>'<rect x="'+(x-17)+'" y="'+y+'" width="34" height="22" rx="3"/><circle cx="'+x+'" cy="'+(y+11)+'" r="5.5"/>';
-  return '<svg viewBox="0 0 300 150"><g stroke="currentColor" fill="none">'+foot(72,8)+foot(228,8)+foot(72,120)+foot(228,120)
-    +'<rect x="42" y="30" width="216" height="90" rx="10"/><path d="M258 71h16M258 79h16"/><rect x="274" y="55" width="12" height="40"/></g>'
-    +'<g text-anchor="middle" fill="currentColor"><text x="150" y="73" font-size="13">Motor</text><text x="150" y="91" font-size="10">'+escapeHtml(emdMotorText(equipmentId))+'</text></g></svg>';
+  const foot=(x,y)=>'<rect x="'+(x-10)+'" y="'+y+'" width="20" height="10" rx="1.5"/><circle cx="'+x+'" cy="'+(y+5)+'" r="2.8"/>';
+  const rating=emdMotorText(equipmentId);
+  return '<svg viewBox="50 29 176 82"><path d="M83 41H61Q57 41 57 45V95Q57 99 61 99H83Z" fill="currentColor" fill-opacity=".16"/>'
+    +'<g stroke="currentColor" stroke-width=".8" fill="none">'+foot(72,31)+foot(178,31)+foot(72,99)+foot(178,99)
+    +'<rect x="57" y="41" width="136" height="58" rx="4"/><path d="M83 41V99" stroke-width="1"/>'
+    +'<path d="M90 49H186M90 55H186M90 85H186M90 91H186" stroke-width=".6" stroke-opacity=".55"/>'
+    +'<path d="'+emdHatch().map(l=>'M'+l[0]+' '+l[1]+'L'+l[2]+' '+l[3]).join('')+'" stroke-width=".6" stroke-opacity=".7"/>'
+    +'<rect x="209" y="50" width="11" height="40" stroke-width="1"/></g>'
+    +'<rect x="193" y="67.5" width="16" height="5" fill="currentColor"/>'
+    +'<g text-anchor="middle" fill="currentColor"><text x="138" y="'+(rating?68:73)+'" font-size="7.5">MOTOR</text>'
+    +'<text x="138" y="79" font-size="6.5"'+(rating.length>30?' textLength="102" lengthAdjust="spacingAndGlyphs"':'')+'>'+escapeHtml(rating)+'</text></g></svg>';
 }
 function emdBoltGrid(equipmentId, cell){
   return '<div class="bolt-grid">'+cell(EMD_BOLTS[0])+cell(EMD_BOLTS[1])+emdMotorSvg(equipmentId)+cell(EMD_BOLTS[2])+cell(EMD_BOLTS[3])+'</div>';
@@ -8336,18 +8351,34 @@ function emdBoltPdf(doc, x, y, equipmentId, bolts){
     doc.text(t, tx, ty, c);
     doc.setFont('helvetica','normal'); doc.setTextColor(0,0,0);
   });
-  doc.setDrawColor(130,130,130); doc.setLineWidth(0.6);
-  [[65,31],[185,31],[65,99],[185,99]].forEach(([bx,by])=>{ doc.roundedRect(x+bx-10, y+by, 20, 10, 1.5, 1.5); doc.circle(x+bx, y+by+5, 2.8); });
-  doc.roundedRect(x+50, y+41, 150, 58, 6, 6);
-  doc.line(x+200,y+68,x+215,y+68); doc.line(x+200,y+72,x+215,y+72); doc.rect(x+215,y+57,8,26);
-  doc.setFontSize(7.5); doc.setTextColor(100,100,100);
+  doc.setFillColor(220,223,227); doc.roundedRect(x+57, y+41, 30, 58, 4, 4, 'F');
+  doc.setFillColor(255,255,255); doc.rect(x+83, y+41, 4.5, 58, 'F');
+  doc.setDrawColor(102,102,102); doc.setLineWidth(0.8);
+  [[72,31],[178,31],[72,99],[178,99]].forEach(([bx,by])=>{ doc.roundedRect(x+bx-10, y+by, 20, 10, 1.5, 1.5); doc.circle(x+bx, y+by+5, 2.8); });
+  doc.roundedRect(x+57, y+41, 136, 58, 4, 4);
+  doc.setLineWidth(1); doc.line(x+83,y+41,x+83,y+99); doc.rect(x+209,y+50,11,40);
+  doc.setFillColor(68,68,68); doc.rect(x+193,y+67.5,16,5,'F');
+  doc.setLineWidth(0.6); doc.setDrawColor(160,165,171);
+  [49,55,85,91].forEach(fy=>doc.line(x+90,y+fy,x+186,y+fy));
+  doc.setDrawColor(140,145,152); emdHatch().forEach(l=>doc.line(x+l[0],y+l[1],x+l[2],y+l[3]));
+  doc.setTextColor(85,85,85);
   const motor=emdMotorText(equipmentId);
-  doc.text('MOTOR', x+125, y+(motor?67:73), c);
-  if(motor) doc.text(doc.splitTextToSize(motor,144)[0], x+125, y+80, c);
+  doc.setFontSize(7.5); doc.text('MOTOR', x+138, y+(motor?68:73), c);
+  if(motor){ let s=7.5; while(s>4 && doc.getTextWidth(motor)>104){ s-=0.25; doc.setFontSize(s); } doc.text(motor, x+138, y+79, c); }
   doc.setTextColor(0,0,0);
 }
 </script>
 <style id="emd5">
+@media (pointer:coarse) and (max-width:950px){
+input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px !important}
+}
+@media (max-width:600px){
+#modal-overlay .field>table.data-table:not(.mobile-card-table){width:100%;table-layout:fixed}
+#modal-overlay .field>table.data-table:not(.mobile-card-table) th,#modal-overlay .field>table.data-table:not(.mobile-card-table) td{padding:6px 4px !important;white-space:normal}
+#modal-overlay .field>table.data-table:not(.mobile-card-table) th:nth-child(2){width:28%}
+#modal-overlay .field>table.data-table:not(.mobile-card-table) th:nth-child(3){width:50px}
+#modal-overlay .field>table.data-table:not(.mobile-card-table) input{width:100% !important;min-width:0}
+}
 .btn-station-open{white-space:nowrap;align-self:flex-start}
 td.mono,.data-table td .mono{white-space:nowrap}
 .data-table td.vib-high,span.vib-high{background:#fbdcd8 !important;color:#9c1f14;font-weight:800}
