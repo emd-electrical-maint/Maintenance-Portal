@@ -500,6 +500,15 @@ const VFD_FIELD_DEFS = [
 const VIB_BEARINGS = ['B1','B2','B3','B4'];
 const VIB_AXES = ['H','V','A'];
 const VIB_MODES = ['On-load','Air-load','Decoupled Motor Trial'];
+function emBearings(rec){
+  if(!rec || rec.modeOfOperation!=='Decoupled Motor Trial') return VIB_BEARINGS;
+  return VIB_BEARINGS.filter(b=>b<'B3' || VIB_AXES.some(a=>{ const v=((rec.readings||{})[b]||{})[a]; return v!==undefined && v!==''; }));
+}
+function emPreview(url, height){
+  if(navigator.pdfViewerEnabled===false) return '';
+  return '<iframe src="'+url+'#toolbar=0&navpanes=0" style="width:100%; height:'+height+'; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+}
+function emPages(n){ return navigator.pdfViewerEnabled===false ? 'Report ready ('+n+(n===1?' page)':' pages)') : 'Page 1 / '+n; }
 const IMAGE_EXTENSIONS = ['jpg','jpeg','png','webp'];
 const EARTHPIT_STATUS_FIELDS = [
   {key:'condition',label:'Condition'},{key:'coveringPlates',label:'Covering Plates'},
@@ -765,6 +774,7 @@ lists.forEach(k=>{ fresh[k] = fresh[k] || []; });
 fresh.nameplates = fresh.nameplates || {};
 fresh.modificationIdCounters = fresh.modificationIdCounters || {};
 fresh.homepageBanner = fresh.homepageBanner || null;
+fresh.motorHistory = fresh.motorHistory || { changes:[], work:[], status:{} };
 fresh.vibrationRecords.forEach(r=>{ if(r.remarks===undefined || r.remarks===null) r.remarks = ''; });
 fresh.equipment.forEach(e=>{ if(!e.tier) e.tier = 'Main'; });
 return fresh;
@@ -1211,6 +1221,7 @@ function renderRoute(){
   const contractMatch = hash.match(/^#\/contract\/(.+)$/);
   if(stationMatch) renderStationPage(decodeURIComponent(stationMatch[1]));
   else if(equipmentMatch) renderEquipmentPage(decodeURIComponent(equipmentMatch[1]), equipmentMatch[2]||undefined, equipmentMatch[3]?decodeURIComponent(equipmentMatch[3]):undefined);
+  else if(/^#\/motors?(\/|$)/.test(hash)){ if(window.emMotorRoute) emMotorRoute(hash); else setTimeout(renderRoute,50); }
   else if(hash === '#/safety') renderSafetyPage();
   else if(hash === '#/ppe') renderPpePage();
   else if(hash === '#/ppe/gloves') renderGloveListPage();
@@ -1894,8 +1905,8 @@ async function openEarthPitDirectoryReportModal(year){
       if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
       currentBlobUrl = URL.createObjectURL(blob);
       const totalPages = doc.internal.getNumberOfPages();
-      statusEl.textContent = 'Page 1 / '+totalPages;
-      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      statusEl.textContent = emPages(totalPages);
+      previewEl.innerHTML = emPreview(currentBlobUrl,'60vh');
       downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
@@ -2359,7 +2370,8 @@ function pdfVibrationRecordBlock(doc, margin, pageW, pageH, y, rec){
   const remarksBodyLines = doc.splitTextToSize(rec.remarks || '\u2014', tableW - 50);
   const estHeaderHeight = 32;
   const bolts = emdHasBolts(rec.bolts);
-  const estTableHeight = bolts ? 132 : 18 + VIB_BEARINGS.length*16;
+  const shown = emBearings({ modeOfOperation: rec.modeLabel, readings: rec.readings });
+  const estTableHeight = bolts ? 132 : 18 + shown.length*16;
   const estRemarksHeight = Math.max(14, remarksBodyLines.length*11 + 6);
   const estDividerGap = 20;
   const totalEst = estHeaderHeight + 6 + estTableHeight + 4 + estRemarksHeight + estDividerGap;
@@ -2378,7 +2390,7 @@ function pdfVibrationRecordBlock(doc, margin, pageW, pageH, y, rec){
   // B1-B4 readings: reuses the same zebra-table helper as the rest of the
   // report, so B1/B3 are white and B2/B4 are the same very-light grey used
   // everywhere else, with the same navy header band.
-  const rows = VIB_BEARINGS.map(b=>{
+  const rows = shown.map(b=>{
     const rd = (rec.readings && rec.readings[b]) || {};
     return {
       bearing: b,
@@ -2678,8 +2690,8 @@ async function openCentralReportPreviewModal(type, opts){
       if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
       currentBlobUrl = URL.createObjectURL(blob);
       const totalPages = doc.internal.getNumberOfPages();
-      statusEl.textContent = 'Page 1 / '+totalPages;
-      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:74vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      statusEl.textContent = emPages(totalPages);
+      previewEl.innerHTML = emPreview(currentBlobUrl,'74vh');
       downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
@@ -3351,7 +3363,7 @@ function renderNameplate(equipmentId, editMode){
     title = isMotor ? 'Motor Nameplate' : 'Equipment Nameplate';
     cells = fieldDefs.map(f=>{
       const value = np[f.key] || '';
-      return editMode
+      return editMode && !(f.key==='shopReferenceNo' && window.emBed && emBed(equipmentId))
         ? '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><input type="text" data-field="'+f.key+'" value="'+escapeHtml(value)+'"></div>'
         : '<div class="spec-cell"><div class="spec-label">'+f.label+'</div><div class="spec-value '+(value?'':'empty')+'">'+(value?escapeHtml(value):'Not recorded')+'</div></div>';
     }).join('');
@@ -3384,6 +3396,7 @@ function renderNameplate(equipmentId, editMode){
         panel.querySelectorAll('[data-field]').forEach(el=>{ payload[el.dataset.field] = el.value; });
         try {
           payload.vfdHistory = (DB.nameplates[equipmentId]||{}).vfdHistory || [];
+          if(window.emBed && emBed(equipmentId)) payload.shopReferenceNo = (DB.nameplates[equipmentId]||{}).shopReferenceNo || '';
           DB.nameplates[equipmentId] = payload;
           await saveDb();
           toast('Nameplate specs saved.', 'success');
@@ -3639,7 +3652,7 @@ function renderVibration(equipmentId){
 
   const cards = records.map(r=>{
     const readings = r.readings || {};
-    const bodyRows = VIB_BEARINGS.map(b=>{
+    const bodyRows = emBearings(r).map(b=>{
       const row = readings[b] || {};
       return '<tr><td class="mono" style="font-weight:600;" data-mobile-label="Bearing">'+b+'</td>'
         + VIB_AXES.map(axis=>'<td class="mono'+(emdHigh(row[axis])?' vib-high':'')+'" data-mobile-label="'+axis+' (mm/s)">'+escapeHtml(row[axis]||'\u2014')+'</td>').join('')
@@ -3647,7 +3660,7 @@ function renderVibration(equipmentId){
     }).join('');
     return '<div class="spec-sheet" style="margin-bottom:16px;">'
       + '<div class="spec-sheet-header">'
-      + '<span>'+formatDate(r.date)+' &middot; '+escapeHtml(r.modeOfOperation||'\u2014')+(r.shopRefNo?' &middot; Shop Ref: '+escapeHtml(r.shopRefNo):'')+'</span>'
+      + '<span>'+formatDate(r.date)+' &middot; '+escapeHtml(r.modeOfOperation||'\u2014')+(r.shopRefNo?' &middot; Shop Ref: '+escapeHtml(r.shopRefNo):'')+(r.trial?' &middot; Trial':'')+'</span>'
       + '<div style="display:flex; gap:8px;">'
       + '<button class="btn btn-ghost-light btn-sm" data-vib-report="'+r.id+'">Report</button>'
       + (operator ? '<button class="btn btn-ghost-light btn-sm" data-vib-edit="'+r.id+'">Edit</button>' : '')
@@ -3695,7 +3708,7 @@ function openVibrationModal(equipmentId, record){
   const bearingRows = VIB_BEARINGS.map(b=>{
     const row = readings[b] || {};
     const cells = VIB_AXES.map(axis=>'<td data-mobile-label="'+axis+' (mm/s)"><input type="number" step="any" id="rf-'+b+'-'+axis+'" value="'+escapeHtml(row[axis]||'')+'" style="width:100%;"></td>').join('');
-    return '<tr><td class="mono" style="font-weight:600;" data-mobile-label="Bearing">'+b+'</td>'+cells+'</tr>';
+    return '<tr data-vib-row="'+b+'"><td class="mono" style="font-weight:600;" data-mobile-label="Bearing">'+b+'</td>'+cells+'</tr>';
   }).join('');
 
   openModal(
@@ -3703,13 +3716,20 @@ function openVibrationModal(equipmentId, record){
     '<div id="modal-form-error"></div>'
     + '<div class="field-row"><div class="field"><label>Date</label><input type="date" id="rf-date" value="'+(record?record.date:'')+'"></div>'
     + '<div class="field"><label>Mode of Operation</label><select id="rf-mode"><option value="" disabled '+(!record?'selected':'')+'>Select mode&hellip;</option>'+modeOptions+'</select></div></div>'
-    + '<div class="field"><label>Shop Reference No. (optional &mdash; helps identify which motor this reading is from, if it has since been replaced)</label><input type="text" id="rf-shopref" value="'+escapeHtml(record?record.shopRefNo||'':'')+'" placeholder="e.g. motor shop ref / serial no."></div>'
+    + (emRefField(equipmentId, record, 'rf-shopref') || '<div class="field"><label>Shop Reference No. (optional &mdash; helps identify which motor this reading is from, if it has since been replaced)</label><input type="text" id="rf-shopref" value="'+escapeHtml(record?record.shopRefNo||'':'')+'" placeholder="e.g. motor shop ref / serial no."></div>')
     + '<div class="field"><label>Vibration readings (mm/s)</label><table class="data-table mobile-card-table"><thead><tr><th>Bearing</th><th>H (mm/s)</th><th>V (mm/s)</th><th>A (mm/s)</th></tr></thead><tbody>'+bearingRows+'</tbody></table></div>'
     + emdBoltForm(equipmentId, record)
     + '<div class="field"><label>Remarks (optional)</label><textarea id="rf-remarks">'+escapeHtml(record?record.remarks:'')+'</textarea></div>',
     '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Save</button>'
   );
   document.querySelector('#modal-overlay .modal').style.maxWidth = '620px';
+  const keepRows = record ? emBearings(record) : [];
+  const fitRows = ()=>{
+    const dec = document.getElementById('rf-mode').value==='Decoupled Motor Trial';
+    ['B3','B4'].forEach(b=>{ document.querySelector('[data-vib-row="'+b+'"]').style.display = dec && !(record && record.modeOfOperation==='Decoupled Motor Trial' && keepRows.includes(b)) ? 'none' : ''; });
+  };
+  document.getElementById('rf-mode').addEventListener('change', fitRows);
+  fitRows(); emTrialShow();
   document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
   document.getElementById('modal-save-btn').addEventListener('click', async ()=>{
     const date = document.getElementById('rf-date').value;
@@ -3722,11 +3742,13 @@ function openVibrationModal(equipmentId, record){
     const remarks = document.getElementById('rf-remarks').value.trim();
     const shopRefNo = document.getElementById('rf-shopref').value.trim();
     const bolts = emdBoltRead();
+    document.querySelectorAll('[data-vib-row]').forEach(tr=>{ if(tr.style.display==='none') VIB_AXES.forEach(axis=>{ newReadings[tr.dataset.vibRow][axis] = ''; }); });
+    const trialLabel = document.querySelector('.em-trial'), trial = Boolean(trialLabel && !trialLabel.hidden && document.getElementById('rf-trial').checked);
     try {
       const eqForLog = DB.equipment.find(e=>e.id===equipmentId);
-      if(record){ record.date=date; record.modeOfOperation=modeOfOperation; record.readings=newReadings; record.remarks=remarks; record.shopRefNo=shopRefNo; if(bolts) record.bolts=bolts; else delete record.bolts; logActivity('edited', 'Vibration Record', eqForLog?eqForLog.name:'Equipment', '#/equipment/'+encodeURIComponent(equipmentId)+'/tab/vibration'); }
+      if(record){ record.date=date; record.modeOfOperation=modeOfOperation; record.readings=newReadings; record.remarks=remarks; record.shopRefNo=shopRefNo; if(trial) record.trial=true; else delete record.trial; if(bolts) record.bolts=bolts; else delete record.bolts; logActivity('edited', 'Vibration Record', eqForLog?eqForLog.name:'Equipment', '#/equipment/'+encodeURIComponent(equipmentId)+'/tab/vibration'); }
       else {
-        DB.vibrationRecords.push({ id: nextId('vib'), equipmentId, date, modeOfOperation, readings: newReadings, remarks, shopRefNo, ...(bolts?{bolts}:{}), recordedBy: currentUserEmail||'admin', createdAt: new Date().toISOString() });
+        DB.vibrationRecords.push({ id: nextId('vib'), equipmentId, date, modeOfOperation, readings: newReadings, remarks, shopRefNo, ...(trial?{trial}:{}), ...(bolts?{bolts}:{}), recordedBy: currentUserEmail||'admin', createdAt: new Date().toISOString() });
         logActivity('added', 'Vibration Record', eqForLog?eqForLog.name:'Equipment', '#/equipment/'+encodeURIComponent(equipmentId)+'/tab/vibration');
       }
       await saveDb();
@@ -3829,7 +3851,7 @@ async function buildVibrationReportPdf(equipmentId, fromDate, toDate, onlyId){
     doc.text('Bearing', colX[0], y); doc.text('H (mm/s)', colX[1], y); doc.text('V (mm/s)', colX[2], y); doc.text('A (mm/s)', colX[3], y);
     y += 12;
     doc.setFont('helvetica','normal'); doc.setFontSize(9);
-    VIB_BEARINGS.forEach(b=>{
+    emBearings(r).forEach(b=>{
       ensureSpace(13);
       const row = (r.readings && r.readings[b]) || {};
       doc.text(b, colX[0], y);
@@ -3888,8 +3910,8 @@ async function openVibrationReportModal(equipmentId, fromDate, toDate, onlyId){
       if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
       currentBlobUrl = URL.createObjectURL(blob);
       const totalPages = doc.internal.getNumberOfPages();
-      statusEl.textContent = 'Page 1 / '+totalPages;
-      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      statusEl.textContent = emPages(totalPages);
+      previewEl.innerHTML = emPreview(currentBlobUrl,'60vh');
       downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
@@ -4988,8 +5010,8 @@ async function openStationBreakdownV2ReportModal(record, stationId){
       if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
       currentBlobUrl = URL.createObjectURL(blob);
       const totalPages = doc.internal.getNumberOfPages();
-      statusEl.textContent = 'Page 1 / '+totalPages;
-      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      statusEl.textContent = emPages(totalPages);
+      previewEl.innerHTML = emPreview(currentBlobUrl,'60vh');
       downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
@@ -6498,8 +6520,8 @@ async function openModificationReportModal(record){
       if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
       currentBlobUrl = URL.createObjectURL(blob);
       const totalPages = doc.internal.getNumberOfPages();
-      statusEl.textContent = 'Page 1 / '+totalPages;
-      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      statusEl.textContent = emPages(totalPages);
+      previewEl.innerHTML = emPreview(currentBlobUrl,'60vh');
       downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
@@ -6803,6 +6825,7 @@ function openBreakdownModalV2(equipmentId, record){
   openModal(
     record ? 'Edit Breakdown Record' : 'Add Breakdown Record',
     '<div id="modal-form-error"></div>'
+    + (emRefField(equipmentId, record, 'bdf-shopref') || '')
     + '<div class="field"><label>Short Description (shown in the record list)</label><input type="text" id="bdf-description" value="'+escapeHtml(record?record.description||'':'')+'" placeholder="e.g. Motor tripped on overload"></div>'
     + '<div class="field-row"><div class="field"><label>Date of Breakdown</label><input type="date" id="bdf-bd-date" value="'+(record?record.breakdownDate||'':'')+'"></div>'
     + '<div class="field"><label>Time of Breakdown</label><input type="time" id="bdf-bd-time" value="'+(record?record.breakdownTime||'':'')+'"></div></div>'
@@ -6888,6 +6911,7 @@ function openBreakdownModalV2(equipmentId, record){
       }
       const fields = {
         formType: 'v2',
+        ...emRefVal('bdf-shopref'),
         description: document.getElementById('bdf-description').value.trim(),
         breakdownDate, breakdownTime: document.getElementById('bdf-bd-time').value,
         restoredDate: document.getElementById('bdf-res-date').value, restoredTime: document.getElementById('bdf-res-time').value,
@@ -7079,8 +7103,8 @@ async function openBreakdownV2ReportModal(record, equipmentId){
       if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
       currentBlobUrl = URL.createObjectURL(blob);
       const totalPages = doc.internal.getNumberOfPages();
-      statusEl.textContent = 'Page 1 / '+totalPages;
-      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      statusEl.textContent = emPages(totalPages);
+      previewEl.innerHTML = emPreview(currentBlobUrl,'60vh');
       downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
@@ -7244,6 +7268,7 @@ function openPMModal(equipmentId, record){
   openModal(
     record ? 'Edit PM Record' : 'Add PM Record',
     '<div id="modal-form-error"></div>'
+    + (emRefField(equipmentId, record, 'pmf-shopref') || '')
     + '<div class="field-row"><div class="field"><label>Date</label><input type="date" id="pmf-date" value="'+(record?record.date:'')+'"></div>'
     + '<div class="field"><label>Time</label><input type="time" id="pmf-time" value="'+(record?record.time||'':'')+'"></div></div>'
     + '<div class="field"><label>Team Assigned</label><div style="max-height:140px; overflow-y:auto; border:1px solid var(--color-border); border-radius:6px; padding:8px 12px;">'+teamCheckboxes+'</div></div>'
@@ -7318,7 +7343,7 @@ function openPMModal(equipmentId, record){
           photos[slot.key] = null;
         }
       }
-      const fields = { date, time, team, checklist: newChecklist, actions: newActions, megger, spares: newSpares, finalRemarks, photos };
+      const fields = { ...emRefVal('pmf-shopref'), date, time, team, checklist: newChecklist, actions: newActions, megger, spares: newSpares, finalRemarks, photos };
       let newRecord = null, backup = null;
       const eqForLog = DB.equipment.find(e=>e.id===equipmentId);
       let logEntry = null;
@@ -7786,8 +7811,8 @@ async function openPMReportModal(record, equipmentId){
       if(currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
       currentBlobUrl = URL.createObjectURL(blob);
       const totalPages = doc.internal.getNumberOfPages();
-      statusEl.textContent = 'Page 1 / '+totalPages;
-      previewEl.innerHTML = '<iframe src="'+currentBlobUrl+'" style="width:100%; height:60vh; border:1px solid var(--color-border); border-radius:6px;"></iframe>';
+      statusEl.textContent = emPages(totalPages);
+      previewEl.innerHTML = emPreview(currentBlobUrl,'60vh');
       downloadBtn.disabled = false; emdShare(downloadBtn, blob, fileNameBase);
       downloadBtn.onclick = ()=>{
         const a = document.createElement('a');
@@ -8453,5 +8478,648 @@ html[data-theme=dark] .emd-label{background:#1f3a5c;color:#d6e6fb}
 html[data-theme=dark] #station-grid.emd-home [data-station-link]:nth-child(even){background:#1d2835}
 }
 </style>
+<style id="emdm">
+.em-chip{display:inline-block;font:600 12px var(--font-mono,monospace);padding:2px 9px;border-radius:20px;border:1px solid var(--color-border-strong);color:var(--color-text);text-decoration:none;white-space:nowrap}
+a.equipment-name+.em-chip{margin-left:8px}
+.em-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.em-actions select,.em-controls select,.em-beds select,.em-check select{width:auto}
+.em-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+.em-card{display:block;background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;padding:14px 16px;color:var(--color-text);text-decoration:none}
+.em-card:hover{border-color:var(--color-accent)}
+.em-card-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.em-ref-name{font-weight:800;font-size:16px}
+.em-card-sub{font-size:12.5px;color:var(--color-text-muted);margin-top:6px}
+.em-pos{display:inline-block;font-size:12px;font-weight:700;padding:2px 10px;border-radius:20px;background:var(--color-bg);border:1px solid var(--color-border);color:var(--color-text)}
+.em-pos.on{background:#e3f1e7;border-color:#e3f1e7;color:#1f6b3a}
+html[data-theme=dark] .em-pos.on{background:#1e3a2a;border-color:#1e3a2a;color:#9fe0b4}
+.em-beds{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;margin-bottom:14px}
+.em-beds>div{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:10px;padding:10px 12px}
+.em-note{background:var(--color-bg);border:1px solid var(--color-accent);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13.5px}
+.em-trial{margin-top:8px;font-weight:400}
+.em-line{display:flex;flex-direction:column;gap:10px}
+.em-item{background:var(--color-surface);border:1px solid var(--color-border);border-left:4px solid #2563c9;border-radius:10px;padding:11px 14px}
+.em-item.em-breakdown{border-left-color:var(--color-danger)}
+.em-item.em-pm{border-left-color:#12936f}
+.em-item.em-work,.em-item.em-move{border-left-color:var(--color-accent)}
+.em-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12.5px;color:var(--color-text-muted)}
+.em-tag{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 9px;border-radius:20px;background:#e1ebf9;color:#123f86;white-space:nowrap}
+.em-tag.trial{background:#fdefd9;color:#8a520c}
+html[data-theme=dark] .em-tag{background:#1f3a5c;color:#d6e6fb}
+.em-title{font-weight:700;margin-top:4px}
+.em-text{font-size:13px;color:var(--color-text-muted);margin-top:4px;white-space:pre-wrap}
+.em-text.pad,.em-actions.pad{padding:0 14px 12px}
+.em-item .em-actions{margin-top:8px}
+.em-photo{display:block;max-width:220px;max-height:160px;border-radius:8px;margin-top:8px;border:1px solid var(--color-border)}
+.em-panel{background:var(--color-surface);border:1px solid var(--color-border);border-radius:14px;padding:14px;margin-bottom:14px;box-shadow:0 2px 10px rgba(20,40,70,.06)}
+.em-controls{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.em-seg{display:inline-flex;flex-wrap:wrap;background:var(--color-bg);border-radius:10px;padding:3px;gap:2px}
+.em-seg button{border:0;background:transparent;color:var(--color-text-muted);font:600 13px var(--font-body);padding:6px 12px;border-radius:8px;cursor:pointer}
+.em-seg button.on{background:var(--color-surface);color:var(--color-text);box-shadow:0 1px 4px rgba(0,0,0,.14)}
+.em-bearings{margin-bottom:10px}
+.em-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
+.em-tile{text-align:left;background:transparent;border:1px solid var(--color-border);border-top:3px solid var(--color-border);border-radius:10px;padding:7px 10px;cursor:pointer;color:var(--color-text);opacity:.5;min-width:0}
+.em-tile.on{opacity:1;border-top-color:var(--c)}
+.em-tile span{display:block;font-size:11.5px;color:var(--color-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.em-tile b{font-size:20px}
+.em-four{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.em-bname{font-size:12.5px;font-weight:700}
+.em-chart{position:relative;min-width:0;overflow:hidden;touch-action:pan-y}
+.em-svg{display:block}
+.em-svg text{font-size:10.5px;fill:var(--color-text-muted)}
+.em-gridline{stroke:var(--color-border);stroke-width:1}
+.em-limit{stroke:#c6362a;stroke-width:1;stroke-dasharray:4 3}
+.em-svg .em-limit-t{fill:#c6362a}
+.em-cross{stroke:var(--color-text-muted);stroke-width:1}
+.em-strip{fill:#e1ebf9}.em-strip.alt{fill:#cfdcef}.em-strip.ers{fill:#fdefd9}
+.em-svg .em-strip-t{fill:#123f86;font-weight:700}
+html[data-theme=dark] .em-strip{fill:#1f3a5c}html[data-theme=dark] .em-strip.alt{fill:#294a72}html[data-theme=dark] .em-strip.ers{fill:#4a3714}
+html[data-theme=dark] .em-svg .em-strip-t{fill:#d6e6fb}
+.em-tip{position:absolute;top:4px;background:var(--color-surface);border:1px solid var(--color-border-strong);border-radius:8px;padding:6px 9px;font-size:12px;pointer-events:none;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.15)}
+.em-rec{background:var(--color-surface);border:1px solid var(--color-border);border-radius:10px;margin-bottom:8px;overflow:hidden}
+.em-rec summary{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:11px 14px;cursor:pointer;font-size:13.5px}
+.em-mx{margin-left:auto}
+.em-boltloc{font-size:12px;text-align:center;color:var(--color-text-muted);padding-top:8px}
+.em-check td,.em-check th{padding:6px 8px}
+@media (max-width:700px){.em-four{grid-template-columns:minmax(0,1fr)}.em-check td,.em-check th{padding:6px 3px;font-size:12.5px;white-space:normal}.em-check td.mono{font-size:11.5px}}
+#modal-overlay [hidden]{display:none!important}
+.em-cross[hidden]{display:none}
+.em-controls select,.em-beds select,.em-check select,.em-actions select{padding:7px 10px;border:1px solid var(--color-border-strong);border-radius:8px;background:var(--color-surface);color:var(--color-text);font:500 13px var(--font-body)}
+</style>
+<script id="emdm-js">
+/* Motor History: Rolling Mills Gas Booster Station only */
+const EM_REFS=['29RMB001','29RMB003','29RMB004','29RMB006','29RMB007','29RMB010','29RMB011','29RMB012','29RMB014'];
+const EM_REASONS=['Breakdown','High vibration','Planned overhaul','Trial','Other'];
+const EM_COND=['Ready','Under repair','Faulty'];
+const EM_WORK=['Test run','Overhaul','Rewinding','Bearing change','Other'];
+const EM_AX={H:'#2563c9',V:'#12936f',A:'#d98e2b'};
+const EM_LISTS=['vibrationRecords','breakdownHistory','pmRecords'];
+const EM_KIND={vibrationRecords:'Vibration',breakdownHistory:'Breakdown',pmRecords:'PM'};
+const emUI={ref:null,tab:'all',period:'1y',from:'',to:'',mode:null,bearing:'B1',axes:{H:true,V:true,A:true}};
+
+function emNorm(s){ const t=String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,''); return EM_REFS.includes(t)?t:''; }
+function emStation(){ return DB.stations.find(s=>/rolling\s*mill/i.test(s.name)&&/booster/i.test(s.name)); }
+function emBeds(){
+  const st=emStation(); if(!st) return [];
+  return DB.equipment.filter(e=>e.stationId===st.id).map(e=>{ const m=/^\s*R\s*-?\s*([1-6])\b.*booster.*motor/i.exec(e.name); return m&&{id:e.id,n:+m[1],label:'R-'+m[1],eq:e}; }).filter(Boolean).sort((a,b)=>a.n-b.n);
+}
+function emBed(id){ return emBeds().find(b=>b.id===id); }
+function emBedRef(id){ return emNorm((DB.nameplates[id]||{}).shopReferenceNo); }
+function emRefOf(r){ return emNorm(r.shopRefNo)||emBedRef(r.equipmentId); }
+function emWhere(ref){ return emBeds().find(b=>emBedRef(b.id)===ref)||null; }
+function emData(){ const d=DB.motorHistory=DB.motorHistory||{}; d.changes=d.changes||[]; d.work=d.work||[]; d.status=d.status||{}; return d; }
+function emChanges(){ return emData().changes.slice().sort((a,b)=>(b.ts||'').localeCompare(a.ts||'')); }
+function emRefOn(bedId,date){
+  let ref=emBedRef(bedId);
+  emChanges().forEach(c=>{ if(date && c.date>date){ if(c.bed===bedId) ref=c.from; else if(c.swapBed===bedId) ref=c.to; } });
+  return ref;
+}
+function emPosText(ref){ const b=emWhere(ref); if(b) return 'On '+b.label; const c=emData().status[ref]; return 'Spare'+(c?' \u00b7 '+c:''); }
+const emCount=(n,w)=>n+' '+w+(n===1?'':'s');
+function emBedLabel(id){ const b=emBed(id); return b?b.label:'\u2014'; }
+const emOpt=(list,sel)=>list.map(v=>'<option value="'+escapeHtml(v)+'"'+(v===sel?' selected':'')+'>'+escapeHtml(v)+'</option>').join('');
+const emMax=readings=>Math.max(0,...VIB_BEARINGS.flatMap(b=>VIB_AXES.map(a=>parseFloat(((readings||{})[b]||{})[a])||0)));
+
+/* ---- shop ref inside the vibration / breakdown / PM forms ---- */
+function emRefField(equipmentId, record, id){
+  const bed=emBed(equipmentId); if(!bed) return null;
+  const pre=window.emPreset||{};
+  const raw=record?(record.shopRefNo||''):'';
+  const cur=record?(emRefOf(record)||raw):(pre.ref||emBedRef(equipmentId));
+  const opts=(cur?'':'<option value="" selected>Select motor\u2026</option>')+emOpt(EM_REFS.includes(cur)||!cur?EM_REFS:[cur,...EM_REFS],cur);
+  const trial=id==='rf-shopref'?'<label class="bolt-check em-trial" data-bed="'+equipmentId+'" hidden><input type="checkbox" id="rf-trial" '+((record?record.trial:pre.trial)?'checked':'')+'> Trial run on this bed (installed motor stays the same)</label>':'';
+  return '<div class="field"><label>Motor (Shop Ref No.)</label><select id="'+id+'" class="em-ref" data-bed="'+equipmentId+'" data-auto="'+(record||pre.ref?'0':'1')+'">'+opts+'</select>'+trial+'</div>';
+}
+function emTrialShow(){
+  const s=document.getElementById('rf-shopref'), l=document.querySelector('.em-trial'); if(!s||!l) return;
+  const d=document.getElementById('rf-date').value;
+  l.hidden=!s.value || s.value===emRefOn(l.dataset.bed,d);
+}
+function emRefVal(id){ const s=document.getElementById(id); return s&&s.value?{shopRefNo:s.value}:{}; }
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.classList&&t.classList.contains('em-ref')) t.dataset.auto='0';
+  if(['rf-date','pmf-date','bdf-bd-date'].includes(t.id)){
+    const s=document.querySelector('#modal-overlay select.em-ref');
+    if(s&&s.dataset.auto==='1'){ const r=emRefOn(s.dataset.bed,t.value); if(r) s.value=r; }
+  }
+  if(['rf-date','rf-shopref'].includes(t.id)) emTrialShow();
+});
+
+/* ---- everything known about one motor ---- */
+function emEntries(ref){
+  const out=[], d=emData(), beds=emBeds();
+  const bedOf=id=>beds.find(b=>b.id===id);
+  DB.vibrationRecords.forEach(r=>{ const b=bedOf(r.equipmentId); if(b&&emRefOf(r)===ref) out.push({kind:'vib',date:r.date,at:r.createdAt,loc:b.label,bed:b.id,rec:r,trial:r.trial,title:(r.modeOfOperation||'Vibration reading'),text:r.remarks||''}); });
+  DB.breakdownHistory.forEach(r=>{ const b=bedOf(r.equipmentId); if(b&&emRefOf(r)===ref) out.push({kind:'breakdown',date:r.breakdownDate||r.date,at:r.createdAt,loc:b.label,bed:b.id,rec:r,title:r.description||r.problem||'Breakdown',text:[r.rootCause,r.correctiveAction||r.actionTaken].filter(Boolean).join(' | ')}); });
+  DB.pmRecords.forEach(r=>{ const b=bedOf(r.equipmentId); if(b&&emRefOf(r)===ref) out.push({kind:'pm',date:r.date,at:r.createdAt,loc:b.label,bed:b.id,rec:r,title:'Preventive maintenance',text:r.finalRemarks||''}); });
+  d.work.filter(w=>w.ref===ref).forEach(w=>{
+    out.push({kind:'work',date:w.date,at:w.createdAt,loc:'ERS',rec:w,title:w.type,text:w.remarks||''});
+    if(w.readings) out.push({kind:'vib',ers:true,date:w.date,at:w.createdAt,loc:'ERS',rec:{id:w.id,date:w.date,modeOfOperation:'Decoupled Motor Trial',readings:w.readings,remarks:w.remarks},title:'Decoupled Motor Trial',text:w.remarks||''});
+  });
+  d.changes.forEach(c=>{
+    const why=c.reason+(c.remark?' \u2013 '+c.remark:''); let t=null, loc='';
+    if(c.to===ref){ t=c.swapBed?'Moved from '+emBedLabel(c.swapBed)+' to '+emBedLabel(c.bed):'Installed on '+emBedLabel(c.bed); loc=emBedLabel(c.bed); }
+    else if(c.from===ref){ t=c.swapBed?'Moved from '+emBedLabel(c.bed)+' to '+emBedLabel(c.swapBed):'Removed from '+emBedLabel(c.bed)+(c.condition?' ('+c.condition+')':''); loc=emBedLabel(c.swapBed||c.bed); }
+    if(t) out.push({kind:'move',date:c.date,at:c.ts,loc,rec:c,title:t,text:why});
+  });
+  return out.sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.at||'').localeCompare(a.at||''));
+}
+
+/* ---- Change Motor (admin) ---- */
+function emStamp(beds){
+  EM_LISTS.forEach(k=>DB[k].forEach(r=>{
+    if(!beds.includes(r.equipmentId)||emNorm(r.shopRefNo)) return;
+    const ref=emBedRef(r.equipmentId); if(!ref) return;
+    if(r.shopRefNo) r.shopRefText=r.shopRefNo;
+    r.shopRefNo=ref;
+  }));
+}
+function emSetBedRef(id,ref){ const np=DB.nameplates[id]=DB.nameplates[id]||{}; np.shopReferenceNo=ref; }
+function openChangeMotor(bedId){
+  const bed=emBed(bedId); if(!bed||!isAdmin()) return;
+  const from=emBedRef(bedId);
+  const opts=EM_REFS.filter(r=>r!==from).map(r=>'<option value="'+r+'">'+r+' \u2014 '+escapeHtml(emPosText(r))+'</option>').join('');
+  openModal('Change Motor \u2013 '+bed.label,
+    '<div id="modal-form-error"></div><p class="helper-text">On '+bed.label+' now: <strong>'+(from||'not recorded')+'</strong></p>'
+    +'<div class="field"><label>Incoming motor</label><select id="cm-to"><option value="">Select motor\u2026</option>'+opts+'</select></div>'
+    +'<div id="cm-swap" class="em-note" hidden></div>'
+    +'<div class="field-row"><div class="field"><label>Date of change</label><input type="date" id="cm-date" value="'+todayIso()+'"></div>'
+    +'<div class="field"><label>Reason</label><select id="cm-reason"><option value="">Select\u2026</option>'+emOpt(EM_REASONS)+'</select></div></div>'
+    +'<div class="field"><label>Remark</label><input type="text" id="cm-remark"></div>'
+    +'<div class="field" id="cm-cond-field"><label>Condition of '+(from||'outgoing motor')+'</label><select id="cm-cond"><option value="">Select\u2026</option>'+emOpt(EM_COND)+'</select></div>',
+    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Change motor</button>');
+  const $=i=>document.getElementById(i);
+  $('cm-to').onchange=()=>{
+    const o=emWhere($('cm-to').value);
+    $('cm-swap').hidden=!o;
+    if(o) $('cm-swap').textContent=$('cm-to').value+' is on '+o.label+'. The two beds will swap: '+(from||'the outgoing motor')+' goes to '+o.label+'.';
+    $('cm-cond-field').hidden=Boolean(o)||!from;
+  };
+  if(!from) $('cm-cond-field').hidden=true;
+  $('modal-cancel-btn').onclick=closeModal;
+  $('modal-save-btn').onclick=async ()=>{
+    const to=$('cm-to').value, date=$('cm-date').value, reason=$('cm-reason').value, remark=$('cm-remark').value.trim(), err=$('modal-form-error');
+    const other=to?emWhere(to):null, needCond=!other&&Boolean(from), condition=needCond?$('cm-cond').value:'';
+    const fail=m=>{ err.innerHTML='<div class="form-error">'+m+'</div>'; err.scrollIntoView({block:'nearest'}); };
+    if(!to) return fail('Select the incoming motor.');
+    if(!date||date>todayIso()) return fail('Enter the date of change (not in the future).');
+    if(!reason) return fail('Select the reason.');
+    if(reason==='Other'&&!remark) return fail('Add a remark for \u201cOther\u201d.');
+    if(needCond&&!condition) return fail('Select the condition of the outgoing motor.');
+    const beds=[bedId].concat(other?[other.id]:[]);
+    emStamp(beds);
+    const moves={}; moves[bedId]=[from,to]; if(other) moves[other.id]=[to,from];
+    const later=[];
+    EM_LISTS.forEach(k=>DB[k].forEach(r=>{ const m=moves[r.equipmentId]; const d=r.breakdownDate||r.date; if(m&&m[0]&&m[1]&&!r.trial&&d>date&&r.shopRefNo===m[0]) later.push({k,r,m}); }));
+    let moved=[];
+    if(later.length && confirm(later.length+(later.length===1?' entry':' entries')+' dated after '+formatDateDMY(date)+' marked with the earlier motor. Move to the new motor?')){
+      moved=later.map(x=>{ x.r.shopRefNo=x.m[1]; return {list:x.k,id:x.r.id,old:x.m[0]}; });
+    }
+    const d=emData(), prev={from:d.status[from]||'',to:d.status[to]||''};
+    beds.forEach(b=>emSetBedRef(b,moves[b][1]));
+    d.changes.push({id:nextId('mch'),date,ts:new Date().toISOString(),by:currentUserEmail||'admin',bed:bedId,swapBed:other?other.id:'',from,to,reason,remark,condition,moved,prev});
+    delete d.status[to];
+    if(from){ if(other) delete d.status[from]; else d.status[from]=condition; }
+    logActivity('edited','Motor Change',bed.label+': '+(from||'?')+' to '+to,'#/motors');
+    $('modal-save-btn').disabled=true;
+    try{ await saveDb(); closeModal(); toast('Motor changed on '+bed.label+'.','success'); renderRoute(); }
+    catch(e){ fail(escapeHtml(e.message)); $('modal-save-btn').disabled=false; }
+  };
+}
+function emCanUndo(c){
+  const mine=[c.bed,c.swapBed].filter(Boolean);
+  return !emData().changes.some(o=>o!==c&&(o.ts||'')>(c.ts||'')&&(mine.includes(o.bed)||mine.includes(o.swapBed)||o.from===c.from||o.to===c.to||o.from===c.to||o.to===c.from));
+}
+async function emUndo(id){
+  const d=emData(), c=d.changes.find(x=>x.id===id); if(!c||!isAdmin()) return;
+  const back={}; back[c.bed]=[c.to,c.from]; if(c.swapBed) back[c.swapBed]=[c.from,c.to];
+  const after=[];
+  EM_LISTS.forEach(k=>DB[k].forEach(r=>{ const m=back[r.equipmentId]; if(m&&m[0]&&m[1]&&!r.trial&&(r.createdAt||'')>c.ts&&r.shopRefNo===m[0]) after.push({r,m}); }));
+  const n=after.length+(c.moved||[]).length;
+  if(!confirm('Undo this change? '+emBedLabel(c.bed)+' goes back to '+(c.from||'no motor number')+(c.swapBed?' and '+emBedLabel(c.swapBed)+' to '+c.to:'')+'.'+(n?' '+n+(n===1?' entry':' entries')+' will move back too.':''))) return;
+  after.forEach(x=>{ x.r.shopRefNo=x.m[1]; });
+  (c.moved||[]).forEach(m=>{ const r=DB[m.list].find(x=>x.id===m.id); if(r) r.shopRefNo=m.old; });
+  Object.keys(back).forEach(b=>emSetBedRef(b,back[b][1]));
+  const set=(ref,v)=>{ if(!ref) return; if(v) d.status[ref]=v; else delete d.status[ref]; };
+  set(c.from,c.prev&&c.prev.from); set(c.to,c.prev&&c.prev.to);
+  d.changes=d.changes.filter(x=>x.id!==id);
+  logActivity('deleted','Motor Change',emBedLabel(c.bed)+': '+c.from+' to '+c.to+' (undone)','#/motors');
+  try{ await saveDb(); toast('Change undone.','success'); renderRoute(); }catch(e){ toast(e.message,'error'); }
+}
+function openCorrectChange(id){
+  const c=emData().changes.find(x=>x.id===id); if(!c||!isAdmin()) return;
+  openModal('Correct Change Details',
+    '<div id="modal-form-error"></div><div class="field-row"><div class="field"><label>Date of change</label><input type="date" id="cm-date" value="'+c.date+'"></div>'
+    +'<div class="field"><label>Reason</label><select id="cm-reason">'+emOpt(EM_REASONS,c.reason)+'</select></div></div>'
+    +'<div class="field"><label>Remark</label><input type="text" id="cm-remark" value="'+escapeHtml(c.remark||'')+'"></div>'
+    +'<p class="helper-text">For a wrong motor or bed, use Undo and change it again.</p>',
+    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Save</button>');
+  document.getElementById('modal-cancel-btn').onclick=closeModal;
+  document.getElementById('modal-save-btn').onclick=async ()=>{
+    const date=document.getElementById('cm-date').value; if(!date) return;
+    c.date=date; c.reason=document.getElementById('cm-reason').value; c.remark=document.getElementById('cm-remark').value.trim();
+    try{ await saveDb(); closeModal(); toast('Saved.','success'); renderRoute(); }catch(e){ document.getElementById('modal-form-error').innerHTML='<div class="form-error">'+escapeHtml(e.message)+'</div>'; }
+  };
+}
+
+/* ---- + Add entry ---- */
+function openMotorAdd(ref){
+  const home=emWhere(ref), beds=emBeds();
+  openModal('Add entry \u2013 '+ref,
+    '<div id="modal-form-error"></div><div class="field"><label>Where was it?</label><select id="ma-where">'
+    +beds.map(b=>'<option value="'+b.id+'"'+(home&&home.id===b.id?' selected':'')+'>'+b.label+'</option>').join('')
+    +'<option value="ERS"'+(home?'':' selected')+'>ERS (Electrical Repair Shop)</option></select></div>'
+    +'<div class="field" id="ma-kind-field"><label>Entry</label><select id="ma-kind"><option value="vibration">Vibration reading</option><option value="breakdown">Breakdown</option><option value="pm">Preventive maintenance</option></select></div>',
+    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Continue</button>');
+  const $=i=>document.getElementById(i), sync=()=>{ $('ma-kind-field').hidden=$('ma-where').value==='ERS'; };
+  $('ma-where').onchange=sync; sync();
+  $('modal-cancel-btn').onclick=closeModal;
+  $('modal-save-btn').onclick=()=>{
+    const where=$('ma-where').value, kind=$('ma-kind').value;
+    closeModal();
+    if(where==='ERS') return openErsEntry(ref);
+    location.hash='#/equipment/'+encodeURIComponent(where)+'/tab/'+kind;
+    setTimeout(()=>{
+      window.emPreset={ref, trial:!(home&&home.id===where)};
+      try{
+        if(kind==='vibration') openVibrationModal(where);
+        else if(kind==='breakdown') openBreakdownModalV2(where);
+        else openPMModal(where);
+      } finally { window.emPreset=null; }
+    },120);
+  };
+}
+function openErsEntry(ref, id){
+  const d=emData(), w=id?d.work.find(x=>x.id===id):null;
+  const val=(b,a)=>w&&w.readings&&w.readings[b]?w.readings[b][a]||'':'';
+  openModal((w?'Edit':'Add')+' ERS entry \u2013 '+ref,
+    '<div id="modal-form-error"></div><div class="field-row"><div class="field"><label>Date</label><input type="date" id="er-date" value="'+(w?w.date:'')+'"></div>'
+    +'<div class="field"><label>Work type</label><select id="er-type"><option value="">Select\u2026</option>'+emOpt(EM_WORK,w&&w.type)+'</select></div></div>'
+    +'<div class="field"><label>Remarks</label><textarea id="er-remarks">'+escapeHtml(w?w.remarks:'')+'</textarea></div>'
+    +'<div class="field"><label>Vibration readings, decoupled (mm/s, optional)</label><table class="data-table mobile-card-table"><thead><tr><th>Bearing</th><th>H (mm/s)</th><th>V (mm/s)</th><th>A (mm/s)</th></tr></thead><tbody>'
+    +['B1','B2'].map(b=>'<tr><td class="mono" data-mobile-label="Bearing" style="font-weight:600">'+b+'</td>'+VIB_AXES.map(a=>'<td data-mobile-label="'+a+' (mm/s)"><input type="number" step="any" id="er-'+b+'-'+a+'" value="'+escapeHtml(val(b,a))+'" style="width:100%"></td>').join('')+'</tr>').join('')
+    +'</tbody></table></div>'
+    +'<div class="field"><label>Photo (optional &mdash; JPG, JPEG, PNG)</label>'
+    +(w&&w.photo?'<label class="bolt-check"><input type="checkbox" id="er-remove"> Remove current photo</label>':'')
+    +'<input type="file" id="er-photo" accept=".jpg,.jpeg,.png"></div>',
+    '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Save</button>');
+  document.querySelector('#modal-overlay .modal').style.maxWidth='620px';
+  const $=i=>document.getElementById(i);
+  $('modal-cancel-btn').onclick=closeModal;
+  $('modal-save-btn').onclick=async ()=>{
+    const date=$('er-date').value, type=$('er-type').value, btn=$('modal-save-btn');
+    const fail=m=>{ $('modal-form-error').innerHTML='<div class="form-error">'+m+'</div>'; $('modal-form-error').scrollIntoView({block:'nearest'}); };
+    if(!date) return fail('Date is required.');
+    if(!type) return fail('Work type is required.');
+    const readings={}; ['B1','B2'].forEach(b=>{ readings[b]={}; VIB_AXES.forEach(a=>{ readings[b][a]=$('er-'+b+'-'+a).value; }); });
+    const has=['B1','B2'].some(b=>VIB_AXES.some(a=>readings[b][a]!==''));
+    const remarks=$('er-remarks').value.trim();
+    btn.disabled=true; btn.textContent='Saving\u2026';
+    try{
+      let photo=w?w.photo||null:null, old=null;
+      const f=$('er-photo').files[0];
+      if(f){
+        if(!['jpg','jpeg','png'].includes(getExtension(f.name))) throw new Error('Photo must be JPG, JPEG, or PNG.');
+        const small=await compressImageToTarget(f,200*1024,1600);
+        const fileId=await driveUploadBinary(small,CONFIG.UPLOADS_FOLDER_ID);
+        await driveSetPublicReadable(fileId);
+        old=photo; photo={fileId,originalName:small.name};
+      } else if($('er-remove')&&$('er-remove').checked){ old=photo; photo=null; }
+      const fields={ref,date,location:'ERS',type,remarks,readings:has?readings:null,photo};
+      const cur=id?emData().work.find(x=>x.id===id):null;
+      if(cur) Object.assign(cur,fields);
+      else emData().work.push(Object.assign({id:nextId('mwk'),createdAt:new Date().toISOString(),by:currentUserEmail||'admin'},fields));
+      logActivity(cur?'edited':'added','Motor Spare Work',ref+' \u2013 '+type,'#/motor/'+ref);
+      await saveDb();
+      if(old&&old.fileId) driveDeleteFile(old.fileId);
+      closeModal(); toast('Entry saved.','success'); renderRoute();
+    }catch(e){ fail(escapeHtml(e.message)); btn.disabled=false; btn.textContent='Save'; }
+  };
+}
+async function emDeleteWork(id){
+  if(!isAdmin()||!confirm('Delete this ERS entry?')) return;
+  const d=emData(), w=d.work.find(x=>x.id===id);
+  d.work=d.work.filter(x=>x.id!==id);
+  logActivity('deleted','Motor Spare Work',w?w.ref+' \u2013 '+w.type:'',null);
+  try{ await saveDb(); if(w&&w.photo) driveDeleteFile(w.photo.fileId); toast('Entry deleted.','success'); renderRoute(); }catch(e){ toast(e.message,'error'); }
+}
+
+/* ---- pages ---- */
+function emCrumb(cur){
+  const st=emStation();
+  return '<div class="breadcrumb"><a href="#/">All Stations</a><span class="sep">/</span><a href="#/station/'+encodeURIComponent(st.id)+'">'+escapeHtml(st.name)+'</a><span class="sep">/</span>'+cur+'</div>';
+}
+function emMotorRoute(hash){
+  const app=document.getElementById('app');
+  if(!emStation()){ app.innerHTML='<div class="empty-state"><h3>Station not found</h3></div>'; return; }
+  const m=/^#\/motor\/([A-Z0-9]+)$/.exec(hash);
+  if(hash==='#/motors/check'&&isAdmin()) emCheckPage(app);
+  else if(m&&EM_REFS.includes(m[1])) emMotorPage(app,m[1]);
+  else emListPage(app);
+}
+function emListPage(app){
+  const admin=isAdmin();
+  const cards=EM_REFS.map(ref=>{
+    const bed=emWhere(ref), all=emEntries(ref), v=all.filter(x=>x.kind==='vib'), last=v[0], mx=last?emMax(last.rec.readings):0;
+    const n=k=>all.filter(x=>x.kind===k).length;
+    return '<a class="em-card" href="#/motor/'+ref+'"><div class="em-card-top"><span class="em-ref-name">'+ref+'</span><span class="em-pos'+(bed?' on':'')+'">'+escapeHtml(emPosText(ref))+'</span></div>'
+      +'<div class="em-card-sub">'+(last?'Last reading '+formatDate(last.date)+' \u00b7 max <b'+(emdHigh(mx)?' class="vib-high"':'')+'>'+mx+'</b> mm/s':'No readings yet')+'</div>'
+      +'<div class="em-card-sub">'+emCount(n('vib'),'reading')+' \u00b7 '+emCount(n('breakdown'),'breakdown')+' \u00b7 '+n('pm')+' PM</div></a>';
+  }).join('');
+  const bedRows=admin?'<div class="em-beds">'+emBeds().map(b=>'<div><span><b>'+b.label+'</b> '+(emBedRef(b.id)||'no motor number')+'</span><button class="btn btn-outline btn-sm" data-em-change="'+b.id+'">Change Motor</button></div>').join('')+'</div>':'';
+  app.innerHTML=emCrumb('<span class="current">Motor History</span>')
+    +'<div class="page-header"><div><div class="page-eyebrow">Booster motors</div><h1>Motor History</h1></div>'
+    +(admin?'<a class="btn btn-outline btn-sm" href="#/motors/check">Check entries</a>':'')+'</div>'
+    +'<div class="em-grid">'+cards+'</div>'+(admin?'<h3 style="margin:22px 0 10px">Motors on beds</h3>'+bedRows:'');
+  app.querySelectorAll('[data-em-change]').forEach(b=>b.onclick=()=>openChangeMotor(b.dataset.emChange));
+}
+function emCheckPage(app){
+  const beds=emBeds(), rows=[];
+  EM_LISTS.forEach(k=>DB[k].forEach(r=>{ const b=beds.find(x=>x.id===r.equipmentId); if(b) rows.push({k,r,b,date:r.breakdownDate||r.date||''}); }));
+  rows.sort((a,b)=>b.date.localeCompare(a.date)||a.b.n-b.b.n);
+  const blank=beds.filter(b=>!emBedRef(b.id));
+  app.innerHTML=emCrumb('<a href="#/motors">Motor History</a><span class="sep">/</span><span class="current">Check entries</span>')
+    +'<div class="page-header"><div><h1>Check entries</h1><div class="page-subtitle">Motor marked against each entry. Change any wrong line, then save.</div></div><button class="btn btn-primary btn-sm" id="em-check-save">Save</button></div>'
+    +(blank.length?'<div class="em-beds">'+blank.map(b=>'<div><span><b>'+b.label+'</b> has no motor number</span><select data-em-bed="'+b.id+'"><option value="">Select\u2026</option>'+emOpt(EM_REFS.filter(r=>!emWhere(r)))+'</select></div>').join('')+'</div>':'')
+    +'<table class="data-table em-check"><thead><tr><th>Date</th><th>Bed</th><th>Type</th><th>Motor</th></tr></thead><tbody>'
+    +rows.map((x,i)=>{ const cur=emRefOf(x.r), typed=x.r.shopRefText||(!emNorm(x.r.shopRefNo)&&x.r.shopRefNo)||'';
+      return '<tr><td class="mono">'+formatDateDMY(x.date)+'</td><td>'+x.b.label+'</td><td>'+EM_KIND[x.k]+(typed?' <span class="helper-text">(typed: '+escapeHtml(typed)+')</span>':'')+'</td>'
+        +'<td><select data-em-row="'+i+'">'+(cur?'':'<option value="">\u2014</option>')+emOpt(EM_REFS,cur)+'</select></td></tr>'; }).join('')
+    +'</tbody></table>';
+  document.getElementById('em-check-save').onclick=async ()=>{
+    app.querySelectorAll('[data-em-bed]').forEach(s=>{ if(s.value) emSetBedRef(s.dataset.emBed,s.value); });
+    app.querySelectorAll('[data-em-row]').forEach(s=>{ const x=rows[+s.dataset.emRow]; if(s.value&&x.r.shopRefNo!==s.value){ if(x.r.shopRefNo&&!emNorm(x.r.shopRefNo)) x.r.shopRefText=x.r.shopRefNo; x.r.shopRefNo=s.value; } });
+    logActivity('edited','Motor Entries','Booster motor entries checked','#/motors');
+    try{ await saveDb(); toast('Saved.','success'); renderRoute(); }catch(e){ toast(e.message,'error'); }
+  };
+}
+function emRange(items){
+  const ms=s=>new Date(s+'T00:00:00').getTime(), DAY=86400000;
+  const dates=items.map(x=>x.date).filter(Boolean).sort();
+  let to=todayIso(); if(dates.length&&dates[dates.length-1]>to) to=dates[dates.length-1];
+  let from='';
+  if(emUI.period==='custom'){ to=emUI.to||to; from=emUI.from||dates[0]||''; }
+  else if(emUI.period==='all') from=dates[0]||'';
+  else { const d=new Date(to+'T00:00:00'); d.setMonth(d.getMonth()-({'6m':6,'1y':12,'3y':36})[emUI.period]); from=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+  if(!from) from=addDaysIso(to,-365);
+  let t0=ms(from), t1=ms(to); if(t1-t0<14*DAY){ t0-=7*DAY; t1+=7*DAY; }
+  return {from,to,t0,t1,inside:x=>x.date>=from&&x.date<=to};
+}
+const EM_PERIODS={'6m':'6 months','1y':'1 year','3y':'3 years','all':'All','custom':'Custom'};
+function emPeriodLabel(r){ return emUI.period==='all'?'All records':formatDateDMY(r.from)+' to '+formatDateDMY(r.to); }
+function emMode(vib){ return emUI.mode!==null?emUI.mode:(vib.some(x=>x.rec.modeOfOperation==='On-load')?'On-load':''); }
+
+/* shared geometry for the screen graph and the PDF graph; points oldest first */
+function emSeries(vib, bearing, r, W, H){
+  const pts=vib.slice().reverse().map(x=>{ const row=(x.rec.readings||{})[bearing]||{}; const v={}; VIB_AXES.forEach(a=>{ const n=parseFloat(row[a]); if(!isNaN(n)) v[a]=n; }); return {x,v,t:new Date(x.date+'T00:00:00').getTime()}; }).filter(p=>Object.keys(p.v).length);
+  const top=Math.max(12,...pts.flatMap(p=>Object.values(p.v)))*1.12;
+  pts.forEach(p=>{ p.px=(p.t-r.t0)/(r.t1-r.t0)*W; });
+  const y=v=>H-v/top*H;
+  const step=top>40?10:top>20?5:top>12?4:2;
+  const ticks=[]; for(let v=0;v<=top;v+=step) ticks.push(v);
+  const beds=[]; pts.forEach(p=>{ const last=beds[beds.length-1]; if(last&&last.loc===p.x.loc) last.b=p.px; else beds.push({loc:p.x.loc,a:p.px,b:p.px}); });
+  beds.forEach((s,i)=>{ s.l=i?(beds[i-1].b+s.a)/2:Math.max(0,s.a-14); s.r=i<beds.length-1?(s.b+beds[i+1].a)/2:Math.min(W,s.b+14); });
+  return {pts,top,y,ticks,beds};
+}
+function emTicksX(r){
+  return [0,.25,.5,.75,1].map(f=>{ const d=new Date(r.t0+(r.t1-r.t0)*f); const long=(r.t1-r.t0)>200*86400000; return {f,label:d.toLocaleDateString('en-GB',long?{month:'short',year:'2-digit'}:{day:'2-digit',month:'short'})}; });
+}
+function emSvg(vib, bearing, r, width){
+  const L=30,R=10,T=10,H=170,B=50,W=width-L-R, s=emSeries(vib,bearing,r,W,H);
+  const long=(r.t1-r.t0)>400*86400000||s.pts.length>30, on=VIB_AXES.filter(a=>emUI.axes[a]);
+  let g=s.ticks.map(v=>'<line x1="0" x2="'+W+'" y1="'+s.y(v)+'" y2="'+s.y(v)+'" class="em-gridline"/><text x="-7" y="'+(s.y(v)+3.5)+'" text-anchor="end">'+v+'</text>').join('');
+  g+='<line x1="0" x2="'+W+'" y1="'+s.y(11)+'" y2="'+s.y(11)+'" class="em-limit"/><text x="'+W+'" y="'+(s.y(11)-4)+'" text-anchor="end" class="em-limit-t">11.0</text>';
+  g+=on.map(a=>{
+    const p=s.pts.filter(q=>q.v[a]!==undefined); if(!p.length) return '';
+    const line=p.map((q,i)=>(i?'L':'M')+q.px.toFixed(1)+' '+s.y(q.v[a]).toFixed(1)).join('');
+    const id='emg-'+bearing+a;
+    return '<defs><linearGradient id="'+id+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+EM_AX[a]+'" stop-opacity=".22"/><stop offset="1" stop-color="'+EM_AX[a]+'" stop-opacity="0"/></linearGradient></defs>'
+      +(p.length>1?'<path d="'+line+'L'+p[p.length-1].px.toFixed(1)+' '+H+'L'+p[0].px.toFixed(1)+' '+H+'Z" fill="url(#'+id+')"/><path d="'+line+'" fill="none" stroke="'+EM_AX[a]+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>':'')
+      +p.filter(q=>!long||emdHigh(q.v[a])||p.length===1).map(q=>'<circle cx="'+q.px.toFixed(1)+'" cy="'+s.y(q.v[a]).toFixed(1)+'" r="'+(emdHigh(q.v[a])?4:3)+'" fill="'+(emdHigh(q.v[a])?'#c6362a':'var(--color-surface)')+'" stroke="'+(emdHigh(q.v[a])?'#c6362a':EM_AX[a])+'" stroke-width="1.8"/>').join('');
+  }).join('');
+  g+=s.beds.map((b,i)=>{ const w=Math.max(2,b.r-b.l-2); return '<rect x="'+(b.l+1)+'" y="'+(H+22)+'" width="'+w+'" height="18" rx="4" class="em-strip'+(i%2?' alt':'')+(b.loc==='ERS'?' ers':'')+'"/>'+(w>24?'<text x="'+(b.l+1+w/2)+'" y="'+(H+34.5)+'" text-anchor="middle" class="em-strip-t">'+b.loc+'</text>':''); }).join('');
+  g+=emTicksX(r).map(t=>'<text x="'+(t.f*W)+'" y="'+(H+15)+'" text-anchor="'+(t.f===0?'start':t.f===1?'end':'middle')+'">'+t.label+'</text>').join('');
+  g+='<line class="em-cross" y1="0" y2="'+H+'" x1="-9" x2="-9" hidden></line>';
+  if(!s.pts.length) g+='<text x="'+W/2+'" y="'+H/2+'" text-anchor="middle">No readings in this period</text>';
+  return {svg:'<svg class="em-svg" width="'+width+'" height="'+(T+H+B)+'"><g transform="translate('+L+','+T+')">'+g+'</g></svg>',pts:s.pts,L};
+}
+function emDrawCharts(vib, r){
+  document.querySelectorAll('.em-chart').forEach(box=>{
+    const b=box.dataset.b, c=emSvg(vib,b,r,Math.max(260,box.clientWidth));
+    box.innerHTML=c.svg+'<div class="em-tip" hidden></div>';
+    const svg=box.querySelector('svg'), tip=box.querySelector('.em-tip'), cross=box.querySelector('.em-cross');
+    const move=e=>{
+      if(!c.pts.length) return;
+      const x=e.clientX-svg.getBoundingClientRect().left-c.L;
+      const p=c.pts.reduce((m,q)=>Math.abs(q.px-x)<Math.abs(m.px-x)?q:m);
+      cross.removeAttribute('hidden'); cross.setAttribute('x1',p.px); cross.setAttribute('x2',p.px);
+      tip.hidden=false;
+      tip.innerHTML='<b>'+formatDate(p.x.date)+'</b> \u00b7 '+p.x.loc+'<br>'+VIB_AXES.filter(a=>p.v[a]!==undefined).map(a=>'<span style="color:'+EM_AX[a]+'">'+a+'</span> <b'+(emdHigh(p.v[a])?' class="vib-high"':'')+'>'+p.v[a]+'</b>').join('&nbsp; ');
+      tip.style.left=Math.max(0,Math.min(box.clientWidth-tip.offsetWidth,c.L+p.px-tip.offsetWidth/2))+'px';
+    };
+    svg.addEventListener('pointerdown',move); svg.addEventListener('pointermove',move);
+    svg.addEventListener('pointerleave',e=>{ if(e.pointerType==='mouse'){ tip.hidden=true; cross.setAttribute('hidden',''); } });
+  });
+}
+function emNameplateLine(ref){
+  const beds=emBeds(), bed=emWhere(ref)||beds.find(b=>emdMotorText(b.id))||beds[0]; if(!bed) return '';
+  const np=DB.nameplates[bed.id]||{};
+  return [np.make, emdMotorText(bed.id), np.frameSize&&'Frame '+np.frameSize, np.bearingDE&&'DE '+np.bearingDE, np.bearingNDE&&'NDE '+np.bearingNDE].filter(Boolean).join(' \u00b7 ');
+}
+function emReadingsTable(rec){
+  return '<table class="data-table vib-table" style="border:none;border-radius:0;box-shadow:none"><thead><tr><th>Bearing</th><th>H (mm/s)</th><th>V (mm/s)</th><th>A (mm/s)</th></tr></thead><tbody>'
+    +emBearings(rec).map(b=>{ const row=(rec.readings||{})[b]||{}; return '<tr><td class="mono" style="font-weight:600">'+b+'</td>'+VIB_AXES.map(a=>'<td class="mono'+(emdHigh(row[a])?' vib-high':'')+'">'+escapeHtml(row[a]||'\u2014')+'</td>').join('')+'</tr>'; }).join('')+'</tbody></table>';
+}
+function emWorkExtra(x){
+  const w=x.rec, operator=isOperator(), admin=isAdmin();
+  return (w.photo?'<img class="em-photo" src="'+driveViewUrl(w.photo.fileId)+'" alt="Photo">':'')
+    +'<div class="em-actions">'+(operator?'<button class="btn btn-outline btn-sm" data-em-edit="'+w.id+'">Edit</button>':'')+(admin?'<button class="btn btn-outline btn-sm" data-em-del="'+w.id+'">Delete</button>':'')+'</div>';
+}
+function emTimeline(list){
+  if(!list.length) return '<div class="empty-state"><h3>Nothing recorded yet</h3></div>';
+  const names={vib:'Vibration',breakdown:'Breakdown',pm:'PM',work:'ERS work',move:'Motor change'};
+  return '<div class="em-line">'+list.map(x=>{
+    let extra='';
+    if(x.kind==='vib'){ const mx=emMax(x.rec.readings); extra=' \u00b7 max <b'+(emdHigh(mx)?' class="vib-high"':'')+'>'+mx+'</b>'; }
+    const link=x.bed?'#/equipment/'+encodeURIComponent(x.bed)+'/tab/'+({vib:'vibration',breakdown:'breakdown',pm:'pm'})[x.kind]+(x.kind==='vib'?'':'/record/'+encodeURIComponent(x.rec.id)):'';
+    let act='';
+    if(x.kind==='work') act=emWorkExtra(x);
+    if(x.kind==='move'&&isAdmin()) act='<div class="em-actions"><button class="btn btn-outline btn-sm" data-em-correct="'+x.rec.id+'">Correct</button>'+(emCanUndo(x.rec)?'<button class="btn btn-outline btn-sm" data-em-undo="'+x.rec.id+'">Undo</button>':'')+'</div>';
+    return '<div class="em-item em-'+x.kind+'"><div class="em-meta"><span class="mono">'+formatDate(x.date)+'</span><span class="em-tag">'+x.loc+'</span><span>'+names[x.kind]+'</span>'+(x.trial?'<span class="em-tag trial">Trial</span>':'')+'</div>'
+      +'<div class="em-title">'+(link?'<a href="'+link+'">'+escapeHtml(x.title)+'</a>':escapeHtml(x.title))+extra+'</div>'
+      +(x.text?'<div class="em-text">'+escapeHtml(x.text)+'</div>':'')+act+'</div>';
+  }).join('')+'</div>';
+}
+function emVibTab(all){
+  const vibAll=all.filter(x=>x.kind==='vib'), r=emRange(vibAll), mode=emMode(vibAll.filter(r.inside));
+  const vib=vibAll.filter(x=>r.inside(x)&&(!mode||x.rec.modeOfOperation===mode));
+  const last=vib[0], bearings=emUI.bearing==='All'?VIB_BEARINGS:[emUI.bearing];
+  const tiles='<div class="em-tiles">'+VIB_AXES.map(a=>{
+    let val='\u2014', hi=false;
+    if(emUI.bearing!=='All'){ const l=vib.find(x=>{ const v=((x.rec.readings||{})[emUI.bearing]||{})[a]; return v!==undefined&&v!==''; }); if(l){ val=l.rec.readings[emUI.bearing][a]; hi=emdHigh(val); } }
+    return '<button class="em-tile'+(emUI.axes[a]?' on':'')+'" data-em-axis="'+a+'" style="--c:'+EM_AX[a]+'"><span>'+a+' \u00b7 '+({H:'Horizontal',V:'Vertical',A:'Axial'})[a]+'</span>'+(emUI.bearing==='All'?'':'<b'+(hi?' class="vib-high"':'')+'>'+escapeHtml(val)+'</b>')+'</button>';
+  }).join('')+'</div>';
+  const recs=vib.map((x,i)=>{
+    const mx=emMax(x.rec.readings), bolts=!x.ers&&emdHasBolts(x.rec.bolts);
+    return '<details class="em-rec"'+(i?'':' open')+'><summary><span><span class="mono">'+formatDate(x.date)+'</span> \u00b7 '+escapeHtml(x.rec.modeOfOperation||'')+'</span><span class="em-tag">'+x.loc+'</span>'+(x.trial?'<span class="em-tag trial">Trial</span>':'')+'<span class="em-mx">max <b'+(emdHigh(mx)?' class="vib-high"':'')+'>'+mx+'</b></span></summary>'
+      +emReadingsTable(x.rec)
+      +(bolts?'<div class="em-boltloc">On '+x.loc+'</div>'+emdBoltView(x.bed,x.rec):'')
+      +(x.rec.remarks?'<div class="em-text pad">'+escapeHtml(x.rec.remarks)+'</div>':'')
+      +'<div class="em-actions pad"><button class="btn btn-outline btn-sm" data-em-share="'+x.rec.id+'">Share</button></div></details>';
+  }).join('');
+  return '<div class="em-panel"><div class="em-controls">'
+    +'<div class="em-seg">'+Object.keys(EM_PERIODS).map(k=>'<button data-em-period="'+k+'" class="'+(emUI.period===k?'on':'')+'">'+EM_PERIODS[k]+'</button>').join('')+'</div>'
+    +'<select id="em-mode"><option value="">All modes</option>'+emOpt(VIB_MODES,mode)+'</select></div>'
+    +(emUI.period==='custom'?'<div class="field-row em-custom"><div class="field"><label>From</label><input type="date" id="em-from" value="'+(emUI.from||r.from)+'"></div><div class="field"><label>To</label><input type="date" id="em-to" value="'+(emUI.to||r.to)+'"></div></div>':'')
+    +'<div class="em-seg em-bearings">'+VIB_BEARINGS.concat('All').map(b=>'<button data-em-b="'+b+'" class="'+(emUI.bearing===b?'on':'')+'">'+b+'</button>').join('')+'</div>'
+    +tiles
+    +'<div class="'+(bearings.length>1?'em-four':'')+'">'+bearings.map(b=>'<div>'+(bearings.length>1?'<div class="em-bname">'+b+'</div>':'')+'<div class="em-chart" data-b="'+b+'"></div></div>').join('')+'</div></div>'
+    +(recs||'<div class="empty-state"><h3>No readings in this period</h3></div>');
+}
+function emMotorPage(app, ref){
+  if(emUI.ref!==ref) Object.assign(emUI,{ref,tab:'all',period:'1y',from:'',to:'',mode:null,bearing:'B1',axes:{H:true,V:true,A:true}});
+  const all=emEntries(ref), bed=emWhere(ref), admin=isAdmin(), tabs=[['all','All'],['vib','Vibration'],['breakdown','Breakdowns'],['pm','PM'],['work','Spare work']];
+  app.innerHTML=emCrumb('<a href="#/motors">Motor History</a><span class="sep">/</span><span class="current">'+ref+'</span>')
+    +'<div class="page-header"><div><div class="page-eyebrow">Motor</div><h1>'+ref+'</h1><div class="page-subtitle"><span class="em-pos'+(bed?' on':'')+'">'+escapeHtml(emPosText(ref))+'</span> '+escapeHtml(emNameplateLine(ref))+'</div></div>'
+    +'<div class="em-actions">'+(admin&&!bed?'<select id="em-cond"><option value="">Condition\u2026</option>'+emOpt(EM_COND,emData().status[ref])+'</select>':'')
+    +(admin&&bed?'<button class="btn btn-outline btn-sm" id="em-change">Change Motor</button>':'')
+    +'<button class="btn btn-outline btn-sm" id="em-report">Report</button>'+(isOperator()?'<button class="btn btn-primary btn-sm" id="em-add">+ Add entry</button>':'')+'</div></div>'
+    +'<div class="tabs">'+tabs.map(t=>'<button class="tab-btn'+(emUI.tab===t[0]?' active':'')+'" data-em-tab="'+t[0]+'">'+t[1]+'</button>').join('')+'</div>'
+    +'<div id="em-body">'+(emUI.tab==='vib'?emVibTab(all):emTimeline(emUI.tab==='all'?all.filter(x=>!x.ers):all.filter(x=>x.kind===emUI.tab&&!x.ers)))+'</div>';
+  const redraw=()=>{ const y=window.scrollY; emMotorPage(app,ref); window.scrollTo(0,y); };
+  const on=(sel,fn)=>app.querySelectorAll(sel).forEach(n=>n.onclick=()=>fn(n));
+  on('[data-em-tab]',n=>{ emUI.tab=n.dataset.emTab; redraw(); });
+  on('[data-em-period]',n=>{ emUI.period=n.dataset.emPeriod; redraw(); });
+  on('[data-em-b]',n=>{ emUI.bearing=n.dataset.emB; redraw(); });
+  on('[data-em-axis]',n=>{ const a=n.dataset.emAxis; emUI.axes[a]=!emUI.axes[a]; if(!VIB_AXES.some(k=>emUI.axes[k])) emUI.axes[a]=true; redraw(); });
+  on('[data-em-share]',n=>emShareOne(ref,n.dataset.emShare));
+  on('[data-em-edit]',n=>openErsEntry(ref,n.dataset.emEdit));
+  on('[data-em-del]',n=>emDeleteWork(n.dataset.emDel));
+  on('[data-em-undo]',n=>emUndo(n.dataset.emUndo));
+  on('[data-em-correct]',n=>openCorrectChange(n.dataset.emCorrect));
+  const $=i=>document.getElementById(i);
+  if($('em-add')) $('em-add').onclick=()=>openMotorAdd(ref);
+  if($('em-change')) $('em-change').onclick=()=>openChangeMotor(bed.id);
+  $('em-report').onclick=()=>emMotorReport(ref);
+  if($('em-cond')) $('em-cond').onchange=async e=>{ const d=emData(); if(e.target.value) d.status[ref]=e.target.value; else delete d.status[ref]; try{ await saveDb(); toast('Condition saved.','success'); redraw(); }catch(x){ toast(x.message,'error'); } };
+  if($('em-mode')) $('em-mode').onchange=e=>{ emUI.mode=e.target.value; redraw(); };
+  if($('em-from')) $('em-from').onchange=e=>{ emUI.from=e.target.value; redraw(); };
+  if($('em-to')) $('em-to').onchange=e=>{ emUI.to=e.target.value; redraw(); };
+  if(emUI.tab==='vib'){ const v=all.filter(x=>x.kind==='vib'), r=emRange(v), mode=emMode(v.filter(r.inside)); emDrawCharts(v.filter(x=>r.inside(x)&&(!mode||x.rec.modeOfOperation===mode)), r); }
+}
+let emResize=null;
+window.addEventListener('resize',()=>{ clearTimeout(emResize); emResize=setTimeout(()=>{ const box=document.querySelector('.em-chart svg'); if(box&&Math.abs(box.getBoundingClientRect().width-box.parentElement.clientWidth)>8&&!isUserEditing()) renderRoute(); },250); });
+
+/* ---- PDF reports ---- */
+function emReportModal(title, fileNameBase, build){
+  openModal(title,'<div id="pm-report-status" class="helper-text">Generating report\u2026</div><div id="pm-report-preview" style="margin-top:10px"></div>',
+    '<button class="btn btn-outline" id="pm-report-close-btn">Close</button><button class="btn btn-primary" id="pm-report-download-btn" disabled>Download</button>');
+  document.querySelector('#modal-overlay .modal').style.maxWidth='820px';
+  document.getElementById('pm-report-close-btn').onclick=closeModal;
+  (async ()=>{
+    const status=document.getElementById('pm-report-status');
+    try{
+      const doc=await build(), blob=doc.output('blob'), url=URL.createObjectURL(blob);
+      const down=document.getElementById('pm-report-download-btn'); if(!down) return;
+      status.textContent=emPages(doc.internal.getNumberOfPages());
+      document.getElementById('pm-report-preview').innerHTML=emPreview(url,'60vh');
+      down.disabled=false; emdShare(down,blob,fileNameBase);
+      down.onclick=()=>{ const a=document.createElement('a'); a.href=url; a.download=fileNameBase+'.pdf'; document.body.appendChild(a); a.click(); a.remove(); };
+    }catch(e){ status.textContent='Could not generate report: '+e.message; }
+  })();
+}
+function emPdfBlock(doc,m,W,H,y,ref,x){
+  const st=emStation(), bedId=x.bed||(emBeds()[0]||{}).id;
+  return pdfVibrationRecordBlock(doc,m,W,H,y,{equipmentName:ref+'  \u00b7  '+(x.loc==='ERS'?'At ERS':'On '+x.loc)+(x.trial?' (trial)':''),stationName:x.loc==='ERS'?'Electrical Repair Shop':st.name,dateLabel:formatDateDMY(x.date),modeLabel:x.rec.modeOfOperation||'\u2014',readings:x.rec.readings,remarks:x.rec.remarks,bolts:x.ers?null:x.rec.bolts,equipmentId:bedId});
+}
+async function emNewDoc(){ await ensureJsPDFLoaded(); const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:'pt',format:'a4'}); return {doc,W:doc.internal.pageSize.getWidth(),H:doc.internal.pageSize.getHeight(),m:40}; }
+function emShareOne(ref,id){
+  const x=emEntries(ref).find(e=>e.kind==='vib'&&e.rec.id===id); if(!x) return;
+  emReportModal('Vibration Reading', emdName(['Vibration',ref,x.loc==='ERS'?'ERS':'on '+x.loc,x.rec.modeOfOperation,formatDateDMY(x.date)]), async ()=>{
+    const {doc,W,H,m}=await emNewDoc();
+    let y=pdfCentralReportHeader(doc,m,W,m,'Vibration Record \u2013 Motor '+ref,['Generated on: '+formatDateDMY(todayIso())]);
+    emPdfBlock(doc,m,W,H,y,ref,x);
+    pdfCentralReportFooter(doc,m,W,H); return doc;
+  });
+}
+function emPdfGraph(doc,vib,b,r,x0,y0,w,h){
+  const s=emSeries(vib,b,r,w,h), rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));
+  doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(22,50,74); doc.text('Bearing '+b,x0,y0-5);
+  doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(120,120,120);
+  doc.setDrawColor(225,229,233); doc.setLineWidth(.5);
+  s.ticks.forEach(v=>{ doc.line(x0,y0+s.y(v),x0+w,y0+s.y(v)); doc.text(String(v),x0-4,y0+s.y(v)+2.5,{align:'right'}); });
+  doc.setDrawColor(198,54,42); doc.setLineDashPattern([3,2],0); doc.line(x0,y0+s.y(11),x0+w,y0+s.y(11)); doc.setLineDashPattern([],0);
+  VIB_AXES.forEach(a=>{
+    const p=s.pts.filter(q=>q.v[a]!==undefined), c=rgb(EM_AX[a]);
+    doc.setDrawColor(...c); doc.setLineWidth(1.1);
+    p.forEach((q,i)=>{ if(i) doc.line(x0+p[i-1].px,y0+s.y(p[i-1].v[a]),x0+q.px,y0+s.y(q.v[a])); });
+    p.forEach(q=>{ const hi=emdHigh(q.v[a]); doc.setFillColor(...(hi?[198,54,42]:c)); doc.circle(x0+q.px,y0+s.y(q.v[a]),hi?2.4:1.4,'F'); if(hi){ doc.setTextColor(156,31,20); doc.text(String(q.v[a]),x0+q.px,y0+s.y(q.v[a])-4,{align:'center'}); } });
+  });
+  doc.setTextColor(120,120,120);
+  emTicksX(r).forEach(t=>doc.text(t.label,x0+t.f*w,y0+h+10,{align:t.f===0?'left':t.f===1?'right':'center'}));
+  s.beds.forEach((bd,i)=>{ const bw=Math.max(2,bd.r-bd.l-1.5); doc.setFillColor(...(i%2?[214,224,236]:[230,236,242])); doc.rect(x0+bd.l,y0+h+14,bw,10,'F'); if(bw>18){ doc.setTextColor(22,50,74); doc.text(bd.loc,x0+bd.l+bw/2,y0+h+21.5,{align:'center'}); } });
+  if(!s.pts.length){ doc.setTextColor(120,120,120); doc.text('No readings in this period',x0+w/2,y0+h/2,{align:'center'}); }
+  doc.setTextColor(0,0,0);
+}
+function emMotorReport(ref){
+  const all=emEntries(ref), r=emRange(all), list=all.filter(x=>r.inside(x)), vibIn=list.filter(x=>x.kind==='vib');
+  const mode=emMode(vibIn), graph=vibIn.filter(x=>!mode||x.rec.modeOfOperation===mode);
+  emReportModal('Motor History \u2013 '+ref, emdName(['Motor History',ref,EM_PERIODS[emUI.period],formatDateDMY(todayIso())]), async ()=>{
+    const {doc,W,H,m}=await emNewDoc();
+    let y=pdfCentralReportHeader(doc,m,W,m,'Motor History \u2013 '+ref,['Position: '+emPosText(ref),'Motor: '+(emNameplateLine(ref)||'\u2014'),'Period: '+emPeriodLabel(r),'Generated on: '+formatDateDMY(todayIso())]);
+    doc.setFontSize(8.5); doc.setFont('helvetica','normal');
+    let lx=m; VIB_AXES.forEach(a=>{ const c=[1,3,5].map(i=>parseInt(EM_AX[a].slice(i,i+2),16)); doc.setFillColor(...c); doc.rect(lx,y+2,12,4,'F'); doc.text(({H:'Horizontal',V:'Vertical',A:'Axial'})[a],lx+16,y+7); lx+=85; });
+    doc.text('Readings plotted: '+(mode||'All modes')+'. Dashed line: 11.0 mm/s',lx,y+7);
+    y+=28;
+    const slot=(H-m-y)/4;
+    VIB_BEARINGS.forEach((b,i)=>emPdfGraph(doc,graph,b,r,m+18,y+i*slot,W-2*m-18,slot-44));
+    doc.addPage(); y=m;
+    const events=list.filter(x=>x.kind!=='vib');
+    doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.text('Breakdowns, PM, ERS work and motor changes',m,y+4); y+=18;
+    if(!events.length){ doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.text('None in this period.',m,y+4); y+=20; }
+    const names={breakdown:'Breakdown',pm:'PM',work:'ERS work',move:'Motor change'};
+    events.forEach(x=>{
+      doc.setFontSize(8.5); doc.setFont('helvetica','normal');
+      const lines=doc.splitTextToSize([x.title,x.text].filter(Boolean).join(' \u2013 '),W-2*m-190);
+      const hh=Math.max(1,lines.length)*11+6;
+      if(y+hh>H-m){ doc.addPage(); y=m; }
+      doc.text(formatDateDMY(x.date),m,y+8); doc.setFont('helvetica','bold'); doc.text(x.loc,m+65,y+8); doc.setFont('helvetica','normal'); doc.text(names[x.kind],m+105,y+8); doc.text(lines,m+190,y+8);
+      y+=hh; doc.setDrawColor(225,229,233); doc.line(m,y-2,W-m,y-2);
+    });
+    y+=16;
+    if(y>H-m-140){ doc.addPage(); y=m; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.text('Vibration records (latest first)',m,y+4); y+=16;
+    if(!vibIn.length){ doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.text('None in this period.',m,y+8); }
+    vibIn.forEach(x=>{ y=emPdfBlock(doc,m,W,H,y,ref,x); });
+    pdfCentralReportFooter(doc,m,W,H); return doc;
+  });
+}
+
+/* ---- additions to the station and bed pages ---- */
+const emTab0=renderStationEquipmentTab;
+renderStationEquipmentTab=function(stationId){
+  emTab0.apply(this,arguments);
+  const st=emStation(); if(!st||st.id!==stationId) return;
+  emBeds().forEach(b=>{
+    const a=document.querySelector('.equipment-row[data-equipment-id="'+b.id+'"] .equipment-name'), ref=emBedRef(b.id);
+    if(a&&ref) a.insertAdjacentHTML('afterend',' <a class="em-chip" href="#/motor/'+ref+'">'+ref+'</a>');
+  });
+};
+const emStPage0=renderStationPage;
+renderStationPage=function(stationId){
+  emStPage0.apply(this,arguments);
+  const st=emStation(), head=document.querySelector('#app .page-header');
+  if(st&&st.id===stationId&&head&&emBeds().length) head.insertAdjacentHTML('beforeend','<a class="btn btn-primary" href="#/motors">Motor History</a>');
+};
+const emEqPage0=renderEquipmentPage;
+renderEquipmentPage=function(equipmentId){
+  emEqPage0.apply(this,arguments);
+  const bed=emBed(equipmentId), sub=document.querySelector('#app .page-header .page-subtitle'); if(!bed||!sub) return;
+  const ref=emBedRef(equipmentId);
+  sub.insertAdjacentHTML('afterend','<div class="em-actions" style="margin-top:8px">'+(ref?'<a class="em-chip" href="#/motor/'+ref+'">Motor '+ref+'</a>':'<span class="helper-text">No motor number</span>')+(isAdmin()?'<button class="btn btn-outline btn-sm" id="em-bed-change">Change Motor</button>':'')+'</div>');
+  const btn=document.getElementById('em-bed-change'); if(btn) btn.onclick=()=>openChangeMotor(equipmentId);
+};
+if(hasPassedGate()&&DB&&DB.stations.length) renderRoute();
+</script>
 </body>
 </html>
