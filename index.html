@@ -893,6 +893,8 @@ const merged = merge3(JSON.parse(base), JSON.parse(JSON.stringify(DB)), remote);
 baseJson = JSON.stringify(remote); baseRev = rev;
 morph(DB, merged);
 }
+const again = emdFindRepeat(JSON.parse(baseJson), DB);
+if(again && !confirm('This entry is already saved. Save it again?')){ const err = new Error('Not saved: this entry is already in the portal.'); err.repeat = again; throw err; }
 sent = JSON.stringify(DB);
 let newRev;
 try {
@@ -909,6 +911,7 @@ writeCache(); renderSavedBar();
 } catch(e){
 morph(DB, JSON.parse(baseJson));
 deleteQueue.clear();
+if(e.repeat) (JSON.stringify(e.repeat).match(/"fileId":"[^"]+"/g)||[]).forEach(m=>driveDeleteFile(m.slice(10,-1)));
 throw e;
 }
 flushDeletes(true);
@@ -1169,6 +1172,7 @@ function openModal(title, bodyHtml, footerHtml){
   document.getElementById('modal-footer').innerHTML = footerHtml;
   document.getElementById('modal-overlay').style.display = 'flex';
   document.querySelector('#modal-overlay .modal').style.maxWidth = '480px';
+  emdGuardSave();
 }
 function closeModal(){ document.getElementById('modal-overlay').style.display = 'none'; }
 
@@ -1203,7 +1207,7 @@ document.getElementById('preview-overlay').addEventListener('click', (e)=>{ if(e
 document.addEventListener('keydown', (e)=>{
   if(e.key !== 'Escape') return;
   if(document.getElementById('preview-overlay').style.display === 'flex') closePreviewModal();
-  else if(document.getElementById('modal-overlay').style.display === 'flex') closeModal();
+  else if(document.getElementById('modal-overlay').style.display === 'flex' && !emdBusy) closeModal();
 });
 
 /* ============================================================
@@ -7224,7 +7228,7 @@ function openPMModal(equipmentId, record){
   const selectedTeam = (record && record.team) || [];
   const checklist = (record && record.checklist && record.checklist.length===PM_CHECKLIST_ITEMS.length)
     ? record.checklist
-    : PM_CHECKLIST_ITEMS.map(item=>({ item, status:'OK', remarks:'' }));
+    : PM_CHECKLIST_ITEMS.map(item=>({ item, status:'', remarks:'' }));
   const spares = (record && record.spares && record.spares.length) ? record.spares : [{name:'',qty:''}];
   const actions = (record && record.actions && record.actions.length===PM_ACTION_ITEMS.length)
     ? record.actions
@@ -7234,14 +7238,12 @@ function openPMModal(equipmentId, record){
     ? teamMembers.map(name=>'<label style="display:flex; align-items:center; gap:6px; font-weight:400; padding:3px 0;"><input type="checkbox" class="pm-team-cb" value="'+escapeHtml(name)+'" '+(selectedTeam.includes(name)?'checked':'')+'> '+escapeHtml(name)+'</label>').join('')
     : '<div class="helper-text">No team members found. Add people under Our Team first.</div>';
 
-  const checklistRows = checklist.map((c,i)=>
-    '<tr data-pm-check-row="'+i+'">'
-    + '<td class="mono">'+(i+1)+'</td>'
-    + '<td style="max-width:260px;" data-mobile-label="Item">'+escapeHtml(c.item)+'</td>'
-    + PM_STATUS_OPTIONS.map(opt=>'<td style="text-align:center;" data-mobile-label="'+PM_STATUS_LABELS[opt]+'"><input type="radio" name="pm-status-'+i+'" value="'+opt+'" '+((c.status||'OK')===opt?'checked':'')+'></td>').join('')
-    + '<td data-mobile-label="Remarks"><input type="text" data-pm-remarks="'+i+'" value="'+escapeHtml(c.remarks||'')+'" style="width:100%;"></td>'
-    + '</tr>'
-  ).join('');
+  const eqRec = DB.equipment.find(e=>e.id===equipmentId);
+  const noVfd = !eqRec || eqRec.runningMode!=='VFD Scheme';
+  const checklistRows = checklist.map((c,i)=>{
+    const hide = noVfd && PM_VFD_ITEMS.includes(i) && (!record || c.status==='NA');
+    return pmRow('c', i, hide ? { item:c.item, status:'NA', remarks:c.remarks } : c, PM_STATUS_OPTIONS, PM_STATUS_LABELS, hide);
+  }).join('');
 
   const sparesRowsHtml = spares.map((s,i)=>
     '<tr data-spare-row="'+i+'"><td><input type="text" class="pm-spare-name" value="'+escapeHtml(s.name||'')+'" placeholder="Spare name"></td>'
@@ -7249,14 +7251,9 @@ function openPMModal(equipmentId, record){
     + '<td><button type="button" class="btn btn-outline btn-sm" data-remove-spare-row="'+i+'">&times;</button></td></tr>'
   ).join('');
 
-  const actionRows = actions.map((a,i)=>
-    '<tr data-pm-action-row="'+i+'">'
-    + '<td class="mono">'+(i+1)+'</td>'
-    + '<td style="max-width:260px;" data-mobile-label="Task">'+escapeHtml(a.item)+'</td>'
-    + PM_ACTION_STATUS_OPTIONS.map(opt=>'<td style="text-align:center;" data-mobile-label="'+PM_ACTION_STATUS_LABELS[opt]+'"><input type="radio" name="pm-action-status-'+i+'" value="'+opt+'" '+((a.status||'NOTDONE')===opt?'checked':'')+'></td>').join('')
-    + '<td data-mobile-label="Remarks"><input type="text" data-pm-action-remarks="'+i+'" value="'+escapeHtml(a.remarks||'')+'" style="width:100%;"></td>'
-    + '</tr>'
-  ).join('');
+  const actionRows = actions.map((a,i)=>pmRow('a', i, { item:a.item, status:a.status||'NOTDONE', remarks:a.remarks }, PM_ACTION_STATUS_OPTIONS, PM_ACTION_STATUS_LABELS, false)).join('');
+  const now = new Date(), two = n=>String(n).padStart(2,'0');
+  const today = now.getFullYear()+'-'+two(now.getMonth()+1)+'-'+two(now.getDate()), clock = two(now.getHours())+':'+two(now.getMinutes());
 
   const photoFieldsHtml = PM_PHOTO_SLOTS.map(slot=>{
     const existing = record && record.photos && record.photos[slot.key];
@@ -7267,24 +7264,24 @@ function openPMModal(equipmentId, record){
 
   openModal(
     record ? 'Edit PM Record' : 'Add PM Record',
-    '<div id="modal-form-error"></div>'
+    '<div id="pm-form"><div id="modal-form-error"></div>'
     + (emRefField(equipmentId, record, 'pmf-shopref') || '')
-    + '<div class="field-row"><div class="field"><label>Date</label><input type="date" id="pmf-date" value="'+(record?record.date:'')+'"></div>'
-    + '<div class="field"><label>Time</label><input type="time" id="pmf-time" value="'+(record?record.time||'':'')+'"></div></div>'
+    + '<div class="field-row"><div class="field"><label>Date</label><input type="date" id="pmf-date" value="'+(record?record.date:today)+'"></div>'
+    + '<div class="field"><label>Time</label><input type="time" id="pmf-time" value="'+(record?record.time||'':clock)+'"></div></div>'
     + '<div class="field"><label>Team Assigned</label><div style="max-height:140px; overflow-y:auto; border:1px solid var(--color-border); border-radius:6px; padding:8px 12px;">'+teamCheckboxes+'</div></div>'
-    + '<div class="field"><label>Preventive Maintenance Checklist</label><table class="data-table mobile-card-table pm-check-table"><thead><tr><th>S.No</th><th>Inspection Item</th><th>OK</th><th>Not OK</th><th>N/A</th><th>Remarks</th></tr></thead><tbody id="pm-checklist-body">'+checklistRows+'</tbody></table></div>'
-    + '<div class="field"><label>Actions Performed</label><table class="data-table mobile-card-table pm-check-table"><thead><tr><th>S.No</th><th>Task</th><th>Done</th><th>Not Done</th><th>N/A</th><th>Remarks</th></tr></thead><tbody id="pm-actions-body">'+actionRows+'</tbody></table></div>'
+    + '<div class="field"><div class="pm-head"><label>Preventive Maintenance Checklist</label><button type="button" class="btn btn-outline btn-sm" id="pm-all-ok">All OK</button></div><div id="pm-checklist-body">'+checklistRows+'</div></div>'
+    + '<div class="field"><label>Actions Performed</label><div id="pm-actions-body">'+actionRows+'</div></div>'
     + meggerFormHtml(record?record.megger:null)
     + '<div class="field"><label>Spares Consumed (optional)</label><table class="data-table"><thead><tr><th>Spare Name</th><th>Quantity</th><th></th></tr></thead><tbody id="pm-spares-body">'+sparesRowsHtml+'</tbody></table>'
     + '<button type="button" class="btn btn-outline btn-sm" id="pm-add-spare-btn" style="margin-top:8px;">+ Add spare</button></div>'
     + photoFieldsHtml
-    + '<div class="field"><label>Final Remarks</label><textarea id="pmf-final-remarks">'+escapeHtml(record?record.finalRemarks:'')+'</textarea></div>',
+    + '<div class="field"><label>Final Remarks</label><textarea id="pmf-final-remarks">'+escapeHtml(record?record.finalRemarks:'')+'</textarea></div></div>',
     '<button class="btn btn-outline" id="modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="modal-save-btn">Save</button>'
   );
   document.querySelector('#modal-overlay .modal').style.maxWidth = '760px';
 
   let spareRowCount = spares.length;
-  document.getElementById('pm-add-spare-btn').addEventListener('click', ()=>{
+  const addSpare = ()=>{
     const tbody = document.getElementById('pm-spares-body');
     const idx = spareRowCount++;
     const row = document.createElement('tr');
@@ -7292,8 +7289,11 @@ function openPMModal(equipmentId, record){
     row.innerHTML = '<td><input type="text" class="pm-spare-name" placeholder="Spare name"></td><td><input type="text" class="pm-spare-qty" placeholder="Qty" style="width:80px;"></td><td><button type="button" class="btn btn-outline btn-sm" data-remove-spare-row="'+idx+'">&times;</button></td>';
     tbody.appendChild(row);
     row.querySelector('[data-remove-spare-row]').addEventListener('click', ()=>row.remove());
-  });
+    return row;
+  };
+  document.getElementById('pm-add-spare-btn').addEventListener('click', addSpare);
   document.querySelectorAll('[data-remove-spare-row]').forEach(btn=>btn.addEventListener('click', (e)=>{ e.target.closest('tr').remove(); }));
+  const draft = pmSetupForm(equipmentId, record, addSpare);
 
   document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
   document.getElementById('modal-save-btn').addEventListener('click', async ()=>{
@@ -7301,6 +7301,11 @@ function openPMModal(equipmentId, record){
     const time = document.getElementById('pmf-time').value;
     const errBox = document.getElementById('modal-form-error');
     if(!date){ errBox.innerHTML = '<div class="form-error">Date is required.</div>'; return; }
+    const blank = pmBlankRows();
+    if(blank.length){
+      errBox.innerHTML = '<div class="form-error">'+blank.length+' checklist item'+(blank.length===1 ? ' is' : 's are')+' blank.</div>';
+      blank[0].scrollIntoView({behavior:'smooth', block:'center'}); return;
+    }
     const team = Array.from(document.querySelectorAll('.pm-team-cb:checked')).map(cb=>cb.value);
     const newChecklist = PM_CHECKLIST_ITEMS.map((item,i)=>{
       const checkedRadio = document.querySelector('input[name="pm-status-'+i+'"]:checked');
@@ -7361,12 +7366,13 @@ function openPMModal(equipmentId, record){
         if(logEntry){ DB.activityLog = (DB.activityLog||[]).filter(e=>e!==logEntry); }
         throw saveErr;
       }
+      draft.clear();
       closeModal();
       toast('PM record saved.', 'success');
       renderPMTab(equipmentId);
     } catch(e){
       console.error('PM save failed:', e);
-      errBox.innerHTML = '<div class="form-error">'+escapeHtml(e.message||String(e))+' (Nothing was saved -- please try again.)</div>';
+      errBox.innerHTML = '<div class="form-error">'+escapeHtml(e.message||String(e))+(e.repeat?'':' (Nothing was saved -- please try again.)')+'</div>';
       errBox.scrollIntoView({behavior:'smooth', block:'center'});
       saveBtn.disabled=false; saveBtn.textContent='Save';
     }
@@ -9120,6 +9126,149 @@ renderEquipmentPage=function(equipmentId){
   const btn=document.getElementById('em-bed-change'); if(btn) btn.onclick=()=>openChangeMotor(equipmentId);
 };
 if(hasPassedGate()&&DB&&DB.stations.length) renderRoute();
+</script>
+<style id="emdpm">
+#pm-form{display:flex; flex-direction:column; gap:14px; flex:none;}
+.pmr{display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 2px; border-bottom:1px solid var(--color-border);}
+.pmr-t{flex:1 1 300px; font-size:13px; font-weight:500; line-height:1.35;}
+.pmr-s{display:inline-flex; border:1px solid var(--color-border); border-radius:8px; overflow:hidden;}
+#modal-overlay .pmr-s label{position:relative; margin:0; cursor:pointer; display:block;}
+#modal-overlay .pmr-s input{position:absolute; opacity:0; width:1px; height:1px;}
+.pmr-s span{display:block; min-width:52px; text-align:center; padding:7px 8px; font-size:12px; font-weight:600;}
+.pmr-s label+label span{border-left:1px solid var(--color-border);}
+.pmr-s input:checked+span{background:#1d4e9e; color:#fff;}
+.pmr-s input[value="NOTOK"]:checked+span{background:#c6362a;}
+.pmr-s input[value="NA"]:checked+span,.pmr-s input[value="NOTDONE"]:checked+span{background:#6b7280;}
+.pmr-s input:focus-visible+span{outline:2px solid #d98e2b; outline-offset:-2px;}
+.pmr-add{background:none; border:0; color:var(--color-panel); font-size:12px; font-weight:600; padding:7px 4px; cursor:pointer; min-width:52px;}
+#modal-overlay .pmr-r{flex:1 1 100%; width:100%;}
+.pmr.missing{background:rgba(198,54,42,.10);}
+.pm-head{display:flex; justify-content:space-between; align-items:center; gap:10px;}
+.pm-draft{display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 12px; border:1px solid #d98e2b; border-radius:8px; font-size:13px;}
+@media(max-width:600px){.pmr-t{flex-basis:100%;}.pmr-s{flex:1;}.pmr-s label{flex:1;}}
+</style>
+<script id="emdpm-js">
+let emdBusy = null;
+function emdGuardSave(){
+  const x = document.getElementById('modal-close'); x.disabled = false; emdBusy = null;
+  const b = document.getElementById('modal-save-btn'); if(!b) return;
+  const add = b.addEventListener.bind(b);
+  b.addEventListener = (type, fn, opt)=>{
+    if(type!=='click') return add(type, fn, opt);
+    add('click', async e=>{
+      if(b.dataset.busy) return;
+      const label = b.textContent, others = [x, ...document.querySelectorAll('#modal-footer button')].filter(o=>o!==b);
+      b.dataset.busy = '1'; b.disabled = true; others.forEach(o=>o.disabled=true); emdBusy = b;
+      if(label==='Save') b.textContent = 'Saving\u2026';
+      try { await fn.call(b, e); }
+      finally {
+        delete b.dataset.busy;
+        if(b.isConnected){
+          b.disabled = false; others.forEach(o=>o.disabled=false); emdBusy = null;
+          if(label==='Save' && b.textContent==='Saving\u2026') b.textContent = label;
+        }
+      }
+    }, opt);
+  };
+}
+const EMD_SKIP = ['id','createdAt','recordedBy','updatedAt','uploadedAt','sortOrder','time','photos','fileId'];
+function emdNorm(v){
+  if(Array.isArray(v)) return v.length ? v.map(x=>emdNorm(x)) : undefined;
+  if(v && typeof v==='object'){
+    const o = {}; Object.keys(v).sort().forEach(k=>{ if(EMD_SKIP.includes(k)) return; const n = emdNorm(v[k]); if(n!==undefined) o[k]=n; });
+    return Object.keys(o).length ? o : undefined;
+  }
+  return (v===''||v===null||v===false) ? undefined : v;
+}
+function emdFindRepeat(before, now){
+  for(const key of Object.keys(now)){
+    const list = now[key];
+    if(key==='activityLog' || !Array.isArray(list)) continue;
+    const old = new Set((before[key]||[]).map(x=>x&&x.id));
+    for(const f of list.filter(x=>x && typeof x==='object' && x.id && !old.has(x.id))){
+      const print = JSON.stringify(emdNorm(f));
+      if(print && list.some(o=>o && o.id!==f.id && JSON.stringify(emdNorm(o))===print)) return f;
+    }
+  }
+  return null;
+}
+const PM_VFD_ITEMS = [19,20,21];
+function pmRow(kind, i, entry, opts, labels, hide){
+  const name = (kind==='c'?'pm-status-':'pm-action-status-')+i;
+  const attr = (kind==='c'?'data-pm-remarks':'data-pm-action-remarks')+'="'+i+'"';
+  const note = entry.remarks||'';
+  return '<div class="pmr" data-pm-kind="'+kind+'"'+(hide?' hidden':'')+'><div class="pmr-t">'+(i+1)+'. '+escapeHtml(entry.item)+'</div>'
+    + '<div class="pmr-s" role="radiogroup" aria-label="'+escapeHtml(entry.item)+'">'+opts.map(o=>'<label><input type="radio" name="'+name+'" value="'+o+'"'+(entry.status===o?' checked':'')+'><span>'+labels[o]+'</span></label>').join('')+'</div>'
+    + '<button type="button" class="pmr-add"'+(note?' hidden':'')+'>+ note</button>'
+    + '<input type="text" class="pmr-r" '+attr+' value="'+escapeHtml(note)+'" placeholder="Remarks" aria-label="Remarks"'+(note?'':' hidden')+'></div>';
+}
+function pmShowNote(row, focus){
+  const r = row.querySelector('.pmr-r'); r.hidden = false; row.querySelector('.pmr-add').hidden = true; if(focus) r.focus();
+}
+function pmFields(){
+  return [...document.querySelectorAll('#pm-form input, #pm-form textarea, #pm-form select')].filter(el=>el.type!=='file' && !el.closest('#pm-spares-body'));
+}
+function pmKey(el){
+  if(el.type==='radio') return 'r:'+el.name+':'+el.value;
+  if(el.classList.contains('pm-team-cb')) return 't:'+el.value;
+  if(el.id) return 'i:'+el.id;
+  for(const a of ['data-pm-remarks','data-pm-action-remarks','data-megger-key','data-pm-photo-remove']) if(el.hasAttribute(a)) return a+':'+el.className.split(' ')[0]+':'+el.getAttribute(a);
+  return 'c:'+el.className;
+}
+function pmSetupForm(equipmentId, record, addSpare){
+  const form = document.getElementById('pm-form');
+  const draftKey = 'emd_pm_draft:'+(currentUserEmail||'')+':'+equipmentId;
+  const write = ()=>{
+    if(record || !form.isConnected) return;
+    const d = { v:{}, spares:[...document.querySelectorAll('#pm-spares-body tr')].map(tr=>[tr.querySelector('.pm-spare-name').value, tr.querySelector('.pm-spare-qty').value]) };
+    pmFields().forEach(el=>{ d.v[pmKey(el)] = (el.type==='radio'||el.type==='checkbox') ? el.checked : el.value; });
+    try { localStorage.setItem(draftKey, JSON.stringify(d)); } catch(_){}
+  };
+  form.addEventListener('input', write);
+  form.addEventListener('change', e=>{
+    if(e.target.type==='radio'){
+      const row = e.target.closest('.pmr');
+      if(row){ row.classList.remove('missing'); if(e.target.value==='NOTOK') pmShowNote(row, true); }
+    }
+    write();
+  });
+  form.addEventListener('click', e=>{
+    const add = e.target.closest('.pmr-add');
+    if(add){ pmShowNote(add.closest('.pmr'), true); return; }
+    if(e.target.closest('#pm-all-ok')){
+      form.querySelectorAll('.pmr[data-pm-kind="c"]').forEach(row=>{
+        if(row.hidden || row.querySelector('input[type=radio]:checked')) return;
+        row.querySelector('input[value="OK"]').checked = true; row.classList.remove('missing');
+      });
+      write(); return;
+    }
+    if(e.target.closest('button')) setTimeout(write, 0);
+  });
+  if(record) return { clear:()=>{} };
+  const clear = ()=>{ try { localStorage.removeItem(draftKey); } catch(_){} };
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(draftKey)||'null'); } catch(_){}
+  if(d && d.v){
+    pmFields().forEach(el=>{
+      const k = pmKey(el); if(!(k in d.v)) return;
+      if(el.type==='radio'||el.type==='checkbox') el.checked = d.v[k];
+      else if(el.tagName!=='SELECT' || [...el.options].some(o=>o.value===d.v[k])) el.value = d.v[k];
+    });
+    document.getElementById('pm-spares-body').innerHTML = '';
+    (d.spares||[]).forEach(s=>{ const tr = addSpare(); tr.querySelector('.pm-spare-name').value = s[0]; tr.querySelector('.pm-spare-qty').value = s[1]; });
+    form.querySelectorAll('.pmr').forEach(row=>{ if(row.querySelector('.pmr-r').value) pmShowNote(row); });
+    const megger = form.querySelector('details');
+    if(megger && [...megger.querySelectorAll('.megger-value-input, textarea')].some(el=>el.value)) megger.open = true;
+    form.insertAdjacentHTML('afterbegin', '<div class="pm-draft"><span>Unfinished entry restored</span><button type="button" class="btn btn-outline btn-sm" id="pm-discard">Discard</button></div>');
+    document.getElementById('pm-discard').addEventListener('click', ()=>{ clear(); closeModal(); openPMModal(equipmentId); });
+  }
+  return { clear };
+}
+function pmBlankRows(){
+  const blank = [...document.querySelectorAll('#pm-form .pmr[data-pm-kind="c"]')].filter(r=>!r.hidden && !r.querySelector('input[type=radio]:checked'));
+  blank.forEach(r=>r.classList.add('missing'));
+  return blank;
+}
 </script>
 </body>
 </html>
